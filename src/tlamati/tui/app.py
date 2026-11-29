@@ -20,12 +20,16 @@ Invariantes del proyecto respetadas:
   decisión #4 del fundador — el headless no paga la pantalla).
 
 Scope v1 honesto: composición = config/provider/tools/policy/ledger/session/
-instrucciones/memoria/skills. Routing/plugins/MCP/subagentes quedan cableados
-solo en headless (E1b); la TUI nunca los invoca a medias.
+instrucciones/memoria/skills. Routing/plugins/subagentes quedan cableados
+solo en headless (E1b); la TUI nunca los invoca a medias. MCP SÍ llega a la
+TUI: cli.py conecta los servidores DENTRO del mismo loop que Textual usará
+(run_async) y pasa las tools pre-cargadas (``mcp_tools``) — la app nunca
+conecta a medias ni cruza loops (el Lock del cliente HTTP es loop-bound).
 """
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import json
 import os
@@ -33,6 +37,7 @@ import sqlite3
 import sys
 import time
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -82,7 +87,7 @@ from tlamati.providers.base import ProviderError
 from tlamati.providers.openai_compat import OpenAICompat
 from tlamati.session.store import SessionStore
 from tlamati.tools.builtin import make_tools
-from tlamati.tools.registry import Registry
+from tlamati.tools.registry import Registry, Tool
 
 CSS = """
 #transcript { height: 1fr; border: none; }
@@ -344,10 +349,16 @@ class TlamatiApp(App[None]):
         quasi_stall: QuasiStallConfig | None = None,
         sandbox: bool | None = None,
         sandbox_net: bool | None = None,
+        mcp_tools: Sequence[Tool] = (),
     ) -> None:
         super().__init__()
         self.workdir = workdir or Path.cwd()
         self._session_db_arg = session_db
+        # D3→TUI: las tools MCP llegan PRE-CARGADAS por run_tui_async (que
+        # conecta los servidores DENTRO del loop de Textual — conectarlas en
+        # _setup_run cruzaría loops: asyncio.run anidado revienta y un
+        # subprocess/Lock atado a otro loop es terreno de fallos silenciosos).
+        self._mcp_tools: list[Tool] = list(mcp_tools)
         # SEC.2: la TUI recibe los flags de sandbox IGUAL que headless (antes
         # llamaba make_tools() sin flags → red inalcanzable aunque el flag
         # existiera; mismo patrón que el pitfall #5 de E3d con --skills-dir).
@@ -551,6 +562,13 @@ class TlamatiApp(App[None]):
                 tool_list.extend(make_skill_tools(library))
             except OSError:
                 pass
+
+            # D3→TUI: las tools MCP pre-cargadas van AL FINAL del tool_list
+            # (misma posición que en headless: orden estable por (servidor,
+            # tool), cache sagrada intacta). Si run_tui_async no conectó
+            # servidores, la lista está vacía y la TUI arranca igual.
+            if self._mcp_tools:
+                tool_list.extend(self._mcp_tools)
 
             self.registry = Registry(
                 tool_list,
@@ -1074,8 +1092,16 @@ def run_tui(
     quasi_stall: QuasiStallConfig | None = None,
     sandbox: bool | None = None,
     sandbox_net: bool | None = None,
+    mcp_config: str | None = None,
+    no_mcp: bool = False,
 ) -> int:
-    """Entry point del CLI. `textual` es extra opcional (decisión #4)."""
+    """Entry point del CLI. `textual` es extra opcional (decisión #4).
+
+    D3→TUI: la conexión MCP ocurre DENTRO del loop que Textual usará
+    (run_tui_async + App.run_async), nunca antes: un subprocess stdio o el
+    Lock del cliente HTTP atados a un loop muerto/cerrado fallan de formas
+    silenciosas al ejecutarse en el loop de la app. Fail-soft idéntico al
+    headless: servidor caído = aviso honesto + TUI sin él."""
     try:
         import textual  # noqa: F401
     except ImportError:
@@ -1084,6 +1110,51 @@ def run_tui(
             file=sys.stderr,
         )
         return 2
+    return asyncio.run(
+        run_tui_async(
+            workdir=workdir,
+            session_db=session_db,
+            skills_extra_dirs=skills_extra_dirs,
+            max_turns=max_turns,
+            stall_repeats=stall_repeats,
+            quasi_stall=quasi_stall,
+            sandbox=sandbox,
+            sandbox_net=sandbox_net,
+            mcp_config=mcp_config,
+            no_mcp=no_mcp,
+        )
+    )
+
+
+async def run_tui_async(
+    workdir: Path | None = None,
+    session_db: str | None = None,
+    skills_extra_dirs: list[Path] | None = None,
+    max_turns: int = 90,
+    stall_repeats: int = 3,
+    quasi_stall: QuasiStallConfig | None = None,
+    sandbox: bool | None = None,
+    sandbox_net: bool | None = None,
+    mcp_config: str | None = None,
+    no_mcp: bool = False,
+) -> int:
+    """Cara asíncrona de la TUI: conecta MCP en ESTE loop (el mismo que
+    correrá Textual), pasa las tools pre-cargadas a TlamatiApp y cierra los
+    servidores al salir (nunca raise — close_mcp ya es fail-soft)."""
+    from tlamati.cli import load_config, resolve_mcp_servers
+    from tlamati.mcp.client import close_mcp, load_mcp_servers
+
+    mcp_tools: list[Any] = []
+    mcp_clients: list[Any] = []
+    if not no_mcp:
+        servers, mcp_errors = resolve_mcp_servers(load_config(), mcp_config)
+        for why in mcp_errors:
+            print(f"[mcp] aviso de config: {why}", file=sys.stderr)
+        if servers:
+            report = await load_mcp_servers(servers)
+            mcp_clients = list(report.clients)
+            mcp_tools = list(report.tools)
+
     app = TlamatiApp(
         workdir=workdir,
         session_db=session_db,
@@ -1093,6 +1164,13 @@ def run_tui(
         quasi_stall=quasi_stall,
         sandbox=sandbox,
         sandbox_net=sandbox_net,
+        mcp_tools=mcp_tools,
     )
-    app.run()
+    try:
+        await app.run_async()
+    finally:
+        # D3: cierre limpio al salir de la TUI (terminate→wait→kill stdio;
+        # DELETE de sesión HTTP). Nunca cuelga la salida.
+        if mcp_clients:
+            await close_mcp(mcp_clients)
     return 0
