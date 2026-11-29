@@ -37,7 +37,12 @@ from tlamati.core.json_events import (
 )
 from tlamati.core.loop import LoopResult, QuasiStallConfig, run_loop
 from tlamati.core.messages import Message
-from tlamati.mcp.client import close_mcp, load_mcp_servers, parse_mcp_config
+from tlamati.mcp.client import (
+    MCPServerConfig,
+    close_mcp,
+    load_mcp_servers,
+    parse_mcp_config,
+)
 from tlamati.memory.dream import dream
 from tlamati.memory.meta import MemoryMeta, open_meta
 from tlamati.memory.skills import SkillLibrary, default_skill_roots, make_skill_tools
@@ -101,6 +106,27 @@ def load_config() -> dict[str, Any]:
             if isinstance(data, dict):
                 return data
     return {}
+
+
+def resolve_mcp_servers(
+    cfg: dict[str, Any], mcp_config_path: str | None
+) -> tuple[list[MCPServerConfig], list[str]]:
+    """D3: config efectiva de MCP — override ``--mcp-config`` > tlamati.yaml.
+
+    Compartido entre headless y TUI (antes vivía inline en _run_headless y la
+    TUI nunca lo llamó: esa fue la causa real de "0 tools MCP en la cara
+    interactiva"). Devuelve (servidores válidos, errores honestos)."""
+    mcp_cfg: dict[str, Any] = cfg
+    if mcp_config_path:
+        path = Path(os.path.expanduser(str(mcp_config_path)))
+        if path.is_file():
+            with open(path) as f:
+                loaded_mcp = yaml.safe_load(f) or {}
+            mcp_cfg = loaded_mcp if isinstance(loaded_mcp, dict) else {}
+        else:
+            print(f"[mcp] aviso: {path} no existe — sin servidores MCP", file=sys.stderr)
+            mcp_cfg = {}
+    return parse_mcp_config(mcp_cfg.get("mcp"))
 
 
 def _resolve_api_key(cfg_provider: dict[str, Any]) -> str:
@@ -818,17 +844,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
     # honesto + corrida sin él. ASK + produces_untrusted innegociables.
     mcp_clients: list[Any] = []
     if not args.no_mcp:
-        mcp_cfg: dict[str, Any] = cfg
-        if args.mcp_config:
-            path = Path(os.path.expanduser(str(args.mcp_config)))
-            if path.is_file():
-                with open(path) as f:
-                    loaded_mcp = yaml.safe_load(f) or {}
-                mcp_cfg = loaded_mcp if isinstance(loaded_mcp, dict) else {}
-            else:
-                print(f"[mcp] aviso: {path} no existe — sin servidores MCP", file=sys.stderr)
-                mcp_cfg = {}
-        servers, mcp_errors = parse_mcp_config(mcp_cfg.get("mcp"))
+        servers, mcp_errors = resolve_mcp_servers(cfg, args.mcp_config)
         for why in mcp_errors:
             print(f"[mcp] aviso de config: {why}", file=sys.stderr)
         if servers:
@@ -1345,6 +1361,12 @@ def main(argv: list[str] | None = None) -> int:
             # SEC.2: los flags de sandbox llegan a la TUI (antes morían aquí).
             sandbox=False if args.no_sandbox else None,
             sandbox_net=args.sandbox_net,
+            # D3→TUI (fix s20): la cara interactiva NUNCA cargó MCP — las
+            # tools mcp_* solo existían en headless. Ahora los mismos flags
+            # (--mcp-config / --no-mcp) llegan a run_tui, que conecta los
+            # servidores dentro del loop de Textual (run_tui_async).
+            mcp_config=args.mcp_config,
+            no_mcp=args.no_mcp,
         )
     build_parser().print_help()
     return 0
