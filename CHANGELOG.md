@@ -6,6 +6,19 @@ Los cambios que rompen la superficie estable (STABILITY.md) se etiquetan
 
 ## Unreleased
 
+### Cambiado
+
+- **Muro: auto-continuar + compactación a 95k (s23)** — (a) el modal del
+  muro de turnos ahora corre un TIMER de 180s: sin respuesta se decide
+  CONTINUAR (fundador ausente = no cerrar), y "seguir" quita el tope
+  DENTRO de la corrida (`turn_limit_unbounded`) — ya NO frena cada 30.
+  Escape/cerrar sigue siendo cierre explícito. (b) Resumen de contexto con
+  disparador ABSOLUTO `compaction.summary_at_tokens` (default 95_000): el
+  ratio 80/95% llegaba tarde (95k en ventana 128k es 74% = "ok", nunca
+  compactaba). (c) El TUI ya no hardcodea 128k: `provider.context_window`
+  en tlamati.yaml gobierna budget en ambas caras (pitfall #5: resolutores
+  `resolve_context_window`/`resolve_summary_trigger` compartidos).
+
 ### Agregado
 
 - **Muro de turnos interactivo (T3)** — default `max_turns` 60→90 (loop,

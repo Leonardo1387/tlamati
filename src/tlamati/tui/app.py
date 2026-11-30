@@ -30,6 +30,7 @@ conecta a medias ni cruza loops (el Lock del cliente HTTP es loop-bound).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import difflib
 import json
 import os
@@ -62,12 +63,13 @@ from tlamati.cli import (
     DEFAULT_AUDIT_DB,
     DEFAULT_BASE_URL,
     DEFAULT_COMPACT_MODEL,
-    DEFAULT_MAX_CONTEXT,
     DEFAULT_MODEL,
     DEFAULT_SESSION_DB,
     DEFAULT_SYSTEM,
     _resolve_api_key,
     load_config,
+    resolve_context_window,
+    resolve_summary_trigger,
 )
 from tlamati.context.budget import Budget
 from tlamati.context.compaction import CompactionConfig, Compactor, ModelSummarizer
@@ -252,17 +254,21 @@ class TurnLimitAskScreen(ModalScreen[int]):
     """T3: diálogo al topar el muro de max_turns (mid-run, donor:
     QuasiAskScreen/ApproveScreen — push_screen_wait bloquea el worker).
 
-    Devuelve turnos EXTRA a conceder: 30 (\"seguir\"), 0 (\"resumir/cerrar\" —
-    la corrida cierra con stop=max_turns y el flujo post-muro existente
-    ofrece 'continúa'/'resumen' en el prompt). Escape = 0 (fail closed:
-    cerrar, nunca extender en silencio).
+    Devuelve turnos EXTRA: -1 = continuar SIN otro muro (s23), 30 = old
+    behavior 'seguir 30', 0 = 'resumir/cerrar' (stop=max_turns). El TIMER
+    (s23, diseño del fundador): 180s sin respuesta = el usuario está
+    ausente → se decide CONTINUAR (-1) en lugar de cerrar; la corrida ya
+    no se frena cada 30 turnos. Escape/click 'cerrar' = 0 (decisión
+    explícita de cierre, el timer nunca gana sobre una decisión dada).
 
-    IMPORTANTE (handoff T3): \"seguir\" extiende el límite DENTRO de la misma
-    corrida — LoopState intacto, la ventana cuasi-stall (T1) y los contadores
-    del detector exacto NO se reinician."""
+    IMPORTANTE (handoff T3): '-1' quita el tope DENTRO de la misma
+    corrida — LoopState intacto, la ventana cuasi-stall (T1) y los
+    contadores del detector exacto NO se reinician."""
+
+    AUTO_CONTINUE_SECS = 180
 
     BINDINGS: ClassVar[list[BindingType]] = [
-        Binding("s", "seguir", "Seguir 30 turnos más", priority=True),
+        Binding("s", "seguir", "Seguir sin frenar", priority=True),
         Binding("c", "cerrar", "Cerrar", priority=True),
         Binding("escape", "cerrar", "Cerrar", priority=True),
     ]
@@ -270,6 +276,8 @@ class TurnLimitAskScreen(ModalScreen[int]):
     def __init__(self, turns: int) -> None:
         super().__init__()
         self.turns = turns
+        self._secs_left = self.AUTO_CONTINUE_SECS
+        self._answered = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="turn-limit-ask"):
@@ -278,19 +286,49 @@ class TurnLimitAskScreen(ModalScreen[int]):
                 "sigue en curso. ¿Qué hacemos?",
                 markup=True,
             )
+            yield Static(
+                f"Sin respuesta en {self._secs_left}s se continúa trabajando "
+                "(ya sin muro cada 30).",
+                id="turn-limit-countdown",
+                markup=True,
+            )
             yield Static("")
             with Horizontal(id="turn-limit-buttons"):
-                yield Button("Seguir 30 turnos más (s)", id="b-seguir", variant="primary")
+                yield Button("Seguir trabajando, sin frenar (s)", id="b-seguir", variant="primary")
                 yield Button("Cerrar (c)", id="b-cerrar", variant="error")
 
+    def on_mount(self) -> None:
+        self._tick()
+
+    def _tick(self) -> None:
+        if self._answered or not self.is_mounted:
+            return
+        self._secs_left -= 1
+        if self._secs_left <= 0:
+            self._answered = True
+            self.dismiss(-1)  # fundador ausente = continuar, no cerrar
+            return
+        with contextlib.suppress(Exception):
+            self.query_one("#turn-limit-countdown", Static).update(
+                f"Sin respuesta en {self._secs_left}s se continúa trabajando "
+                "(ya sin muro cada 30).",
+            )
+        self.set_timer(1.0, self._tick)
+
+    def _decide(self, value: int) -> None:
+        if self._answered:
+            return
+        self._answered = True
+        self.dismiss(value)
+
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self.dismiss(30 if event.button.id == "b-seguir" else 0)
+        self._decide(-1 if event.button.id == "b-seguir" else 0)
 
     def action_seguir(self) -> None:
-        self.dismiss(30)
+        self._decide(-1)
 
     def action_cerrar(self) -> None:
-        self.dismiss(0)
+        self._decide(0)
 
 
 class ModelPalette(ModalScreen[int]):
@@ -580,7 +618,11 @@ class TlamatiApp(App[None]):
                 ledger=self.ledger,
                 late_instructions=late_instr,
             )
-            self.budget = Budget(max_context_tokens=DEFAULT_MAX_CONTEXT)
+            self.budget = Budget(
+                # s23: mismo resolutor que headless (pitfall #5: el TUI
+                # hardcodeaba DEFAULT_MAX_CONTEXT e ignoraba provider.context_window)
+                max_context_tokens=resolve_context_window(cfg)
+            )
             cfg_compact = cfg.get("compaction") or {}
             chain = str(cfg_compact.get("model") or DEFAULT_COMPACT_MODEL)
             summarizer = ModelSummarizer(
@@ -595,7 +637,10 @@ class TlamatiApp(App[None]):
                     if m.strip()
                 ]
             )
-            self.compactor = Compactor(CompactionConfig(), summarizer)
+            self.compactor = Compactor(
+                CompactionConfig(summary_at_tokens=resolve_summary_trigger(cfg)),
+                summarizer,
+            )
         except (ValueError, OSError) as e:
             self.setup_error = f"{type(e).__name__}: {e}"
 
@@ -631,12 +676,22 @@ class TlamatiApp(App[None]):
         return decision
 
     async def _turn_limit_ask(self, turns: int) -> int:
-        """T3: handler del muro de max_turns (mid-run). Devuelve turnos EXTRA
-        (30 = seguir, 0 = cerrar). Al extender, sincroniza self.max_turns con
-        el tope interno del loop para que las notas del transcript digan la
-        verdad. OJO: la extensión NO reinicia LoopState — la ventana
-        cuasi-stall (T1) y el detector exacto siguen contando."""
+        """T3+s23: handler del muro de max_turns (mid-run). Devuelve turnos
+        EXTRA: -1 = continuar sin otro muro (respuesta 'seguir' O timer de
+        180s agotado = fundador ausente), 0 = cerrar (decisión explícita).
+        Al quitar el tope, sincroniza self.max_turns=0 con el loop para que
+        las notas del transcript digan la verdad. OJO: NO reinicia LoopState
+        — la ventana cuasi-stall (T1) y el detector exacto siguen contando."""
         extra = await self.push_screen_wait(TurnLimitAskScreen(turns))
+        if extra is None or extra < 0:
+            # s23: sin respuesta (timer) o 'seguir' = auto-continuar SIN muro.
+            self.max_turns = 0
+            self._note(
+                "[muro] continuando sin límite de turnos "
+                "(detectores de bucle y presupuesto de contexto intactos)",
+                cls="note-line",
+            )
+            return -1
         if not isinstance(extra, int) or extra <= 0:
             self._note("[muro] límite alcanzado — cerrando (stop=max_turns)", cls="note-line")
             return 0
@@ -1058,6 +1113,12 @@ class TlamatiApp(App[None]):
         elif kind == "turn_limit_extended":
             self._note(
                 f"[muro] +{data['extra']} turnos concedidos (nuevo tope: {data['max_turns']})",
+                cls="note-line",
+            )
+        elif kind == "turn_limit_unbounded":
+            self._note(
+                "[muro] tope retirado — la corrida sigue sin muro de turnos "
+                "(techo real: presupuesto de contexto + detectores de bucle)",
                 cls="note-line",
             )
 

@@ -79,6 +79,10 @@ class CompactionConfig:
     min_summary_target: int = 4  # don't summarize fewer middle messages than this
     min_chars_to_clear: int = 200  # clearing tiny outputs isn't worth the churn
     compactable_tools: frozenset[str] = DEFAULT_COMPACTABLE_TOOLS
+    # s23 (fundador): disparador ABSOLUTO de resumen en tokens de contexto,
+    # independiente del ratio de la ventana (95k en 128k son solo 74% — el
+    # warn/hard por ratio llegaba tarde). 0 = desactivado (solo ratios).
+    summary_at_tokens: int = 95_000
 
 
 @dataclass(frozen=True)
@@ -278,7 +282,12 @@ class Compactor:
         report = CompactionReport(microcompacted=cleared, tokens_before=tokens_before)
         summarized = 0
 
-        if status == "exceeded" and self.summarizer is not None:
+        # s23: resumen con trigger absoluto (summary_at_tokens) AUNQUE el
+        # status por ratio siga en "ok" — 95k en ventana de 128k es 74%.
+        should_summarize = status == "exceeded" or (
+            cfg.summary_at_tokens > 0 and tokens_before >= cfg.summary_at_tokens
+        )
+        if should_summarize and self.summarizer is not None:
             n = len(new_history)
             head_end = min(cfg.retain_first, n)
             tail_start = max(head_end, n - cfg.retain_recent)
