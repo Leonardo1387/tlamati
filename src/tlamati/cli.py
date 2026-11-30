@@ -191,6 +191,27 @@ def resolve_turn_limits(cfg: dict[str, Any], args: argparse.Namespace) -> tuple[
     return _int(args.max_turns, "max_turns", 90), _int(args.stall_repeats, "stall_repeats", 3)
 
 
+def resolve_context_window(cfg: dict[str, Any], flag_value: int | None = None) -> int:
+    """s23: tamaño de ventana de contexto — flag > config provider.context_window
+    > DEFAULT_MAX_CONTEXT. Mismo resolutor para headless y TUI (pitfall #5:
+    límites que divergen entre caras = trampa; el TUI hardcodeaba 128k)."""
+    if flag_value is not None:
+        return int(flag_value)
+    try:
+        return int((cfg.get("provider") or {}).get("context_window") or DEFAULT_MAX_CONTEXT)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_CONTEXT
+
+
+def resolve_summary_trigger(cfg: dict[str, Any]) -> int:
+    """s23: disparador absoluto de resumen en tokens — config
+    compaction.summary_at_tokens (default 95_000; 0 = solo por ratios)."""
+    try:
+        return int((cfg.get("compaction") or {}).get("summary_at_tokens", 95_000))
+    except (TypeError, ValueError):
+        return 95_000
+
+
 def resolve_quasi_stall(cfg: dict[str, Any]) -> QuasiStallConfig | None:
     """T1: config `stall.*` → QuasiStallConfig (None = desactivado).
 
@@ -268,8 +289,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--max-context",
         type=int,
-        default=DEFAULT_MAX_CONTEXT,
-        help=f"context window tokens for budget (default: {DEFAULT_MAX_CONTEXT})",
+        default=None,
+        help=f"context window tokens for budget (default: config "
+        f"provider.context_window o {DEFAULT_MAX_CONTEXT})",
     )
     p.add_argument(
         "--compact-model",
@@ -568,6 +590,9 @@ async def _run_headless(args: argparse.Namespace) -> int:
     base_url = args.base_url or cfg_provider.get("base_url") or DEFAULT_BASE_URL
     api_key = _resolve_api_key(cfg_provider)
     max_turns, stall_repeats = resolve_turn_limits(cfg, args)
+    # s23: ventana de contexto resuelta UNA vez (flag > provider.context_window
+    # > default) — budget, subagentes e init event ven el MISMO número.
+    ctx_window = resolve_context_window(cfg, args.max_context)
     # T1: detector cuasi-stall (config stall.*); headless NO pasa quasi_ask →
     # al umbral de ASK degrada a corte honesto stop_reason=stall.
     quasi_stall = resolve_quasi_stall(cfg)
@@ -580,7 +605,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
                 "base_url": base_url,
                 "cwd": str(Path.cwd()),
                 "max_turns": max_turns,
-                "max_context": args.max_context,
+                "max_context": ctx_window,
                 "version": __version__,
             },
         )
@@ -630,9 +655,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
     # Fix s22 (casa03): tope de salida configurable. 8192 hardcodeado cortaba
     # turnos largos (stop=max_tokens) y el loop moría a mitad de tarea.
     max_output = int(cfg_provider.get("max_output_tokens") or 8192)
-    provider = OpenAICompat(
-        model=model, base_url=base_url, api_key=api_key, max_tokens=max_output
-    )
+    provider = OpenAICompat(model=model, base_url=base_url, api_key=api_key, max_tokens=max_output)
     # SEC.1: flag > config sandbox.* > default (enabled=True, net=True).
     sandbox, sandbox_net = resolve_sandbox(cfg, args)
     if sandbox and not bwrap_available():
@@ -820,7 +843,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
     # En plan-mode la tool queda DENEGADA sola (fuera de la whitelist C5).
     if not args.no_subagents:
         system_prompt += DELEGATE_PROMPT_BLOCK
-        sub_cfg = SubagentConfig.from_dict(cfg.get("subagent"), parent_context=args.max_context)
+        sub_cfg = SubagentConfig.from_dict(cfg.get("subagent"), parent_context=ctx_window)
         # Snapshot ANTES del append: los candidatos del hijo NUNCA incluyen
         # delegate_task (profundidad 1 por construcción, no solo por filtro).
         parent_tools = list(tool_list)
@@ -865,7 +888,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
         hooks=hooks,
         late_instructions=late_instr,
     )
-    budget = Budget(max_context_tokens=args.max_context)
+    budget = Budget(max_context_tokens=ctx_window)
 
     compactor: Compactor | None = None
     summarizer: ModelSummarizer | None = None
@@ -878,15 +901,16 @@ async def _run_headless(args: argparse.Namespace) -> int:
                     model=m.strip(),
                     base_url=base_url,
                     api_key=api_key,
-                    max_tokens=int(
-                        (cfg.get("provider") or {}).get("max_output_tokens") or 8192
-                    ),
+                    max_tokens=int((cfg.get("provider") or {}).get("max_output_tokens") or 8192),
                 )
                 for m in str(chain).split(",")
                 if m.strip()
             ]
         )
-        compactor = Compactor(CompactionConfig(), summarizer)
+        compactor = Compactor(
+            CompactionConfig(summary_at_tokens=resolve_summary_trigger(cfg)),
+            summarizer,
+        )
 
     run_messages: list[Message] = []
 

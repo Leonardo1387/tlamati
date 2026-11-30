@@ -11,7 +11,8 @@ Contrato (GUIA E2, donor hermes-agent: honest exit codes + JSONL events):
 
 Vocabulario de eventos (emitidos por run_loop vía on_event + el CLI):
   init, text, tool_start, tool_run, tool_result, turn_end, budget,
-  compaction, error, result
+  compaction, turn_limit_reached, turn_limit_extended, turn_limit_unbounded,
+  error, result
 """
 
 from __future__ import annotations

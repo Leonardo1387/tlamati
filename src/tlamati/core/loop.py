@@ -602,6 +602,14 @@ async def _run_inner(
                     extra = int(await turn_limit_ask(state.turns))
                 except (TypeError, ValueError):
                     extra = 0  # respuesta inválida = cierre honesto
+            if extra < 0:
+                # Auto-continuar (s23): respuesta del muro que quita el tope
+                # SIN reiniciar nada — equivalentes a max_turns=0 ("yolo")
+                # desde aquí: no hay otro muro, pero los detectores de stall
+                # y el presupuesto de contexto siguen siendo el techo real.
+                max_turns = 0
+                on_event("turn_limit_unbounded", {"turns": state.turns})
+                continue
             if extra <= 0:
                 break
             max_turns += extra
@@ -624,9 +632,17 @@ async def _run_inner(
         # Budget check BEFORE spending (A5 inversion fix).
         breakdown = budget.breakdown(state.system, tool_specs, state.history)
         on_event("budget", {"breakdown": breakdown.human()})
-        if compactor is not None and breakdown.status != "ok":
+        absolute_trigger = (
+            compactor is not None
+            and compactor.config.summary_at_tokens > 0
+            and breakdown.total >= compactor.config.summary_at_tokens
+        )
+        if compactor is not None and (breakdown.status != "ok" or absolute_trigger):
             # A6: compact the SUFFIX only, at a message boundary (golden rule:
             # never mutate the cacheable prefix; never mid-stream).
+            # s23: ALSO fires on the absolute trigger (summary_at_tokens) even
+            # when the ratio-based status is still "ok" — 95k inside a 128k
+            # window is 74% (ok) but the founder wants summarization there.
             state.history, report = await compactor.compact(
                 state.history,
                 system=state.system,
