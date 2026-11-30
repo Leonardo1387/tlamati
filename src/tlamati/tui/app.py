@@ -468,6 +468,9 @@ class TlamatiApp(App[None]):
                 return
             self._base_url = base_url
             self._api_key = api_key
+            # Fix s22: tope de salida configurable (8192 hardcodeado cortaba
+            # turnos largos con stop=max_tokens a mitad de tarea).
+            self._max_output_tokens = int(cfg_provider.get("max_output_tokens") or 8192)
             self.provider = self._make_router(model, base_url, api_key, cfg)
 
             # SEC.2 (bug raíz): resolver sandbox/net ANTES del prompt —
@@ -582,7 +585,12 @@ class TlamatiApp(App[None]):
             chain = str(cfg_compact.get("model") or DEFAULT_COMPACT_MODEL)
             summarizer = ModelSummarizer(
                 [
-                    OpenAICompat(model=m.strip(), base_url=base_url, api_key=api_key)
+                    OpenAICompat(
+                        model=m.strip(),
+                        base_url=base_url,
+                        api_key=api_key,
+                        max_tokens=self._max_output_tokens,
+                    )
                     for m in chain.split(",")
                     if m.strip()
                 ]
@@ -647,12 +655,23 @@ class TlamatiApp(App[None]):
         key/`claude-` usa el adapter nativo; el resto, OpenAI-compat.
         El prefijo del system prompt NO menciona el modelo: los swaps
         respetan la cache sagrada."""
+        max_output = getattr(self, "_max_output_tokens", 8192)
         is_anth = model.startswith(("anthropic/", "claude-")) and (
             self._api_key.startswith("sk-ant-") or "anthropic.com" in self._base_url
         )
         if is_anth:
-            return AnthropicMessages(model=model, api_key=self._api_key, base_url=self._base_url)
-        return OpenAICompat(model=model, base_url=self._base_url, api_key=self._api_key)
+            return AnthropicMessages(
+                model=model,
+                api_key=self._api_key,
+                base_url=self._base_url,
+                max_tokens=max_output,
+            )
+        return OpenAICompat(
+            model=model,
+            base_url=self._base_url,
+            api_key=self._api_key,
+            max_tokens=max_output,
+        )
 
     def _make_router(
         self, model: str, base_url: str, api_key: str, cfg: dict[str, Any]

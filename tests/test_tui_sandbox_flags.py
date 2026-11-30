@@ -19,7 +19,9 @@ from tlamati.tui.app import TlamatiApp
 class _FakeOpenAICompat:
     model = "fake"
 
-    def __init__(self, model: str = "", base_url: str = "", api_key: str = "") -> None:
+    def __init__(
+        self, model: str = "", base_url: str = "", api_key: str = "", max_tokens: int = 8192
+    ) -> None:
         pass
 
     async def stream(self, messages: Any, tools: Any = ()) -> Any:

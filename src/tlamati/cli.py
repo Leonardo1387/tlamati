@@ -627,7 +627,12 @@ async def _run_headless(args: argparse.Namespace) -> int:
                     first_prompt=args.prompt or "",
                 )
 
-    provider = OpenAICompat(model=model, base_url=base_url, api_key=api_key)
+    # Fix s22 (casa03): tope de salida configurable. 8192 hardcodeado cortaba
+    # turnos largos (stop=max_tokens) y el loop moría a mitad de tarea.
+    max_output = int(cfg_provider.get("max_output_tokens") or 8192)
+    provider = OpenAICompat(
+        model=model, base_url=base_url, api_key=api_key, max_tokens=max_output
+    )
     # SEC.1: flag > config sandbox.* > default (enabled=True, net=True).
     sandbox, sandbox_net = resolve_sandbox(cfg, args)
     if sandbox and not bwrap_available():
@@ -869,7 +874,14 @@ async def _run_headless(args: argparse.Namespace) -> int:
         chain = args.compact_model or cfg_compact.get("model") or DEFAULT_COMPACT_MODEL
         summarizer = ModelSummarizer(
             [
-                OpenAICompat(model=m.strip(), base_url=base_url, api_key=api_key)
+                OpenAICompat(
+                    model=m.strip(),
+                    base_url=base_url,
+                    api_key=api_key,
+                    max_tokens=int(
+                        (cfg.get("provider") or {}).get("max_output_tokens") or 8192
+                    ),
+                )
                 for m in str(chain).split(",")
                 if m.strip()
             ]
@@ -960,7 +972,14 @@ async def _run_headless(args: argparse.Namespace) -> int:
             chain = args.compact_model or cfg_compact.get("model") or DEFAULT_COMPACT_MODEL
             dream_summarizer = ModelSummarizer(
                 [
-                    OpenAICompat(model=m.strip(), base_url=base_url, api_key=api_key)
+                    OpenAICompat(
+                        model=m.strip(),
+                        base_url=base_url,
+                        api_key=api_key,
+                        max_tokens=int(
+                            (cfg.get("provider") or {}).get("max_output_tokens") or 8192
+                        ),
+                    )
                     for m in str(chain).split(",")
                     if m.strip()
                 ]

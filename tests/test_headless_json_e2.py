@@ -70,7 +70,9 @@ class _FakeOpenAICompat(FakeProvider):
 
     _script: ClassVar[list[list[tuple[Any, ...]]]] = [[("text", "TERMINADO")]]
 
-    def __init__(self, model: str = "", base_url: str = "", api_key: str = "") -> None:
+    def __init__(
+        self, model: str = "", base_url: str = "", api_key: str = "", max_tokens: int = 8192
+    ) -> None:
         super().__init__(list(self._script))
 
 
