@@ -268,9 +268,10 @@ class TurnLimitAskScreen(ModalScreen[int]):
     """T3: diálogo al topar el muro de max_turns (mid-run, donor:
     QuasiAskScreen/ApproveScreen — push_screen_wait bloquea el worker).
 
-    Devuelve turnos EXTRA: -1 = continuar SIN otro muro (s23), 30 = old
-    behavior 'seguir 30', 0 = 'resumir/cerrar' (stop=max_turns). El TIMER
-    (s23, diseño del fundador): 180s sin respuesta = el usuario está
+    Devuelve turnos EXTRA: -1 = continuar SIN otro muro (s23), -2 = generar
+    HANDOFF (s28: el loop inyecta la solicitud y re-bloquea con margen corto),
+    30 = old behavior 'seguir 30', 0 = 'resumir/cerrar' (stop=max_turns). El
+    TIMER (s23, diseño del fundador): 180s sin respuesta = el usuario está
     ausente → se decide CONTINUAR (-1) en lugar de cerrar; la corrida ya
     no se frena cada 30 turnos. Escape/click 'cerrar' = 0 (decisión
     explícita de cierre, el timer nunca gana sobre una decisión dada).
@@ -283,6 +284,7 @@ class TurnLimitAskScreen(ModalScreen[int]):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("s", "seguir", "Seguir sin frenar", priority=True),
+        Binding("h", "handoff", "Generar handoff", priority=True),
         Binding("c", "cerrar", "Cerrar", priority=True),
         Binding("escape", "cerrar", "Cerrar", priority=True),
     ]
@@ -309,6 +311,7 @@ class TurnLimitAskScreen(ModalScreen[int]):
             yield Static("")
             with Horizontal(id="turn-limit-buttons"):
                 yield Button("Seguir trabajando, sin frenar (s)", id="b-seguir", variant="primary")
+                yield Button("Generar handoff y parar (h)", id="b-handoff", variant="default")
                 yield Button("Cerrar (c)", id="b-cerrar", variant="error")
 
     def on_mount(self) -> None:
@@ -336,10 +339,18 @@ class TurnLimitAskScreen(ModalScreen[int]):
         self.dismiss(value)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        self._decide(-1 if event.button.id == "b-seguir" else 0)
+        if event.button.id == "b-seguir":
+            self._decide(-1)
+        elif event.button.id == "b-handoff":
+            self._decide(-2)  # s28: centinela HANDOFF_REQUEST
+        else:
+            self._decide(0)
 
     def action_seguir(self) -> None:
         self._decide(-1)
+
+    def action_handoff(self) -> None:
+        self._decide(-2)
 
     def action_cerrar(self) -> None:
         self._decide(0)
@@ -838,12 +849,15 @@ class TlamatiApp(App[None]):
     async def _turn_limit_ask(self, turns: int) -> int:
         """T3+s23: handler del muro de max_turns (mid-run). Devuelve turnos
         EXTRA: -1 = continuar sin otro muro (respuesta 'seguir' O timer de
-        180s agotado = fundador ausente), 0 = cerrar (decisión explícita).
-        Al quitar el tope, sincroniza self.max_turns=0 con el loop para que
-        las notas del transcript digan la verdad. OJO: NO reinicia LoopState
-        — la ventana cuasi-stall (T1) y el detector exacto siguen contando."""
+        180s agotado = fundador ausente), -2 = handoff (s28), 0 = cerrar
+        (decisión explícita). Al quitar el tope, sincroniza self.max_turns=0
+        con el loop para que las notas del transcript digan la verdad. OJO:
+        NO reinicia LoopState — la ventana cuasi-stall (T1) y el detector
+        exacto siguen contando. En s28 el loop NO es la única autoridad del
+        tope local: si el handler devuelve -2, el loop re-bloquea con margen
+        de handoff y self.max_turns debe reflejar eso (s2)."""
         extra = await self.push_screen_wait(TurnLimitAskScreen(turns))
-        if extra is None or extra < 0:
+        if extra is None or extra == -1:
             # s23: sin respuesta (timer) o 'seguir' = auto-continuar SIN muro.
             self.max_turns = 0
             self._note(
@@ -852,6 +866,12 @@ class TlamatiApp(App[None]):
                 cls="note-line",
             )
             return -1
+        if extra == -2:
+            # s28: handoff — el loop inyecta la solicitud y re-bloquea con
+            # margen corto; self.max_turns NO se toca (el margen del loop es
+            # autoridad, y 90 sigue siendo "hay muro"). La nota honesta la
+            # pone el evento turn_limit_handoff.
+            return -2
         if not isinstance(extra, int) or extra <= 0:
             self._note("[muro] límite alcanzado — cerrando (stop=max_turns)", cls="note-line")
             return 0
@@ -1313,6 +1333,12 @@ class TlamatiApp(App[None]):
         elif kind == "turn_limit_extended":
             self._note(
                 f"[muro] +{data['extra']} turnos concedidos (nuevo tope: {data['max_turns']})",
+                cls="note-line",
+            )
+        elif kind == "turn_limit_handoff":
+            self._note(
+                f"[muro] generando handoff ({data['grace']} turnos de margen) "
+                "— al terminar, cierra tú la sesión o dime 'continúa'",
                 cls="note-line",
             )
         elif kind == "turn_limit_unbounded":

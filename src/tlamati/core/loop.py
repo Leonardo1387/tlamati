@@ -184,6 +184,34 @@ QuasiAskHandler = Callable[[int], Any]
 # La extensión ocurre DENTRO de la misma corrida: el LoopState (y con él la
 # ventana cuasi-stall de T1 y los contadores del detector exacto) NUNCA se
 # reinicia — "seguir" no es una ruta para evadir detectores.
+
+# s28 (pedido del fundador): el muro también ofrece HANDOFF. El handler
+# devuelve este centinela → el loop inyecta la solicitud de handoff como user
+# message y re-bloquea el tope con un margen corto: si el modelo se pone a
+# hacer otra cosa en vez de escribir el handoff, el muro VUELVE a preguntar.
+# El cierre lo decide el HUMANO: tras escribir el handoff el modelo hace
+# end_turn normal; si el usuario le dice "continúa", sigue en vivo.
+HANDOFF_REQUEST = -2
+HANDOFF_GRACE_TURNS = 12
+HANDOFF_REQUEST_TEXT = (
+    "EL USUARIO ELIGIÓ GENERAR UN HANDOFF EN EL MURO DE TURNOS. Deja la tarea "
+    "actual y ejecuta esto SOLO (tienes ~12 turnos):\n"
+    "1. Busca las reglas de handoff DEL PROYECTO: HANDOFF-REGLAS.md en la raíz "
+    "y en docs/, y handoffs existentes (ls docs/HANDOFF-* HANDOFF-* 2>/dev/null). "
+    "Si existen, SUS convenciones ganan (nombre, numeración, índice); NUNCA "
+    "sobreescribas un handoff ajeno. Si no existen, carga la skill `handoff` "
+    "(skill_view) con las reglas genéricas del arnés.\n"
+    "2. Escribe el handoff de esta corrida con las secciones que esas reglas "
+    "definan (objetivo literal, HECHO con rutas/medidas/comandos, PENDIENTE con "
+    "comando literal, hipótesis refutadas con por qué, RETOMAR EN N COMANDOS). "
+    "Datos literales, nunca parafraseados; lo no medido va como NO VERIFICADO.\n"
+    "3. Verifica en disco (cat/wc del archivo escrito) y actualiza el índice del "
+    "proyecto si existe.\n"
+    "4. Mensaje final con: (a) ruta del handoff, (b) 'cierra tú la sesión y "
+    "retoma en una nueva con: <ruta> + dice continúa', (c) 'o dime continúa y "
+    "sigo aquí'. NO cierres la sesión ni continúes la tarea original. Después "
+    "termina tu turno."
+)
 TurnLimitAskHandler = Callable[[int], Any]
 
 # Dígitos a placeholder: timeouts/sleeps/puertos/contadores mutados son la
@@ -520,7 +548,10 @@ async def run_loop(
     corrida (LoopState intacto: la ventana cuasi-stall y los contadores del
     detector exacto NO se reinician — "seguir" nunca evade detectores).
     Respuesta ≤0 o sin handler = cierre honesto stop_reason="max_turns"
-    (headless nunca cuelga esperando input).
+    (headless nunca cuelga esperando input). Excepción s28: el centinela
+    HANDOFF_REQUEST (-2) inyecta la solicitud de handoff como user message y
+    re-bloquea el tope con margen corto (turn_limit_handoff) — el cierre lo
+    decide el usuario, nunca el agente.
     """
     noop: LoopEvent = lambda kind, data: None  # noqa: E731
     on_event = on_event or noop
@@ -666,13 +697,29 @@ async def _run_inner(
                     extra = int(await turn_limit_ask(state.turns))
                 except (TypeError, ValueError):
                     extra = 0  # respuesta inválida = cierre honesto
-            if extra < 0:
+            if extra < 0 and extra != HANDOFF_REQUEST:
                 # Auto-continuar (s23): respuesta del muro que quita el tope
                 # SIN reiniciar nada — equivalentes a max_turns=0 ("yolo")
                 # desde aquí: no hay otro muro, pero los detectores de stall
                 # y el presupuesto de contexto siguen siendo el techo real.
                 max_turns = 0
                 on_event("turn_limit_unbounded", {"turns": state.turns})
+                continue
+            if extra == HANDOFF_REQUEST:
+                # s28: el usuario pidió handoff. Se inyecta la solicitud como
+                # user message (caching sacred: al FINAL del turno, nunca
+                # muta el prefijo) y el tope se re-bloquea con margen corto:
+                # si el modelo hace otra cosa, el muro vuelve a preguntar.
+                _append(
+                    state,
+                    Message(role="user", content=HANDOFF_REQUEST_TEXT),
+                    on_message,
+                )
+                max_turns = state.turns + HANDOFF_GRACE_TURNS
+                on_event(
+                    "turn_limit_handoff",
+                    {"turns": state.turns, "grace": HANDOFF_GRACE_TURNS},
+                )
                 continue
             if extra <= 0:
                 break

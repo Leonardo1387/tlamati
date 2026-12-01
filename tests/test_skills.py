@@ -10,6 +10,7 @@ import pytest
 from tlamati.memory.skills import (
     Skill,
     SkillLibrary,
+    builtin_skill_root,
     default_skill_roots,
     hermes_skill_root,
     make_skill_tools,
@@ -235,12 +236,15 @@ class TestRootsAndHermesCompat:
         roots = default_skill_roots(tmp_path, [Path("/extra")])
         assert roots[0] == tmp_path / ".tlamati" / "skills"
         assert Path("/extra") in roots
-        # E3d: extra va ANTES de hermes; hermes (si existe) siempre al final.
+        # s28: la raíz builtin SIEMPRE es la última (fallback del arnés, nunca
+        # autoridad sobre lo que escribió el usuario). E3d: extra va ANTES de
+        # hermes; hermes (si existe) queda último ENTRE LAS AJENAS.
+        assert roots[-1] == builtin_skill_root()
         if hermes_skill_root().is_dir():
-            assert roots[-1] == hermes_skill_root()
-            assert roots.index(Path("/extra")) < len(roots) - 1
+            assert roots[-2] == hermes_skill_root()
+            assert roots.index(Path("/extra")) < len(roots) - 2
         else:
-            assert roots[-1] == Path("/extra")
+            assert Path("/extra") == roots[-2]
 
     def test_hermes_root_appended_when_present(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -250,7 +254,8 @@ class TestRootsAndHermesCompat:
         hermes_dir.mkdir(parents=True)
         monkeypatch.setattr(Path, "home", lambda: fake_home)
         roots = default_skill_roots(tmp_path / "proj")
-        assert roots[-1] == hermes_dir  # ceremonia cero: siempre al final
+        assert (fake_home / ".hermes" / "skills") in roots
+        assert roots[-2] == hermes_dir  # s28: builtin ocupa el último asiento
 
     def test_hermes_root_absent_when_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -260,7 +265,8 @@ class TestRootsAndHermesCompat:
         monkeypatch.setattr(Path, "home", lambda: fake_home)
         roots = default_skill_roots(tmp_path / "proj", [Path("/extra")])
         assert (fake_home / ".hermes" / "skills") not in roots
-        assert roots[-1] == Path("/extra")  # orden pre-E3d intacto
+        assert roots[-1] == builtin_skill_root()  # s28: builtin siempre al final
+        assert roots[-2] == Path("/extra")
 
     def test_reads_real_hermes_library_format(self, lib_root: Path) -> None:
         """Compat proof: a skill written EXACTLY like hermes writes them

@@ -342,12 +342,13 @@ class TestTuiSkillsE3d:
             assert app.setup_error is None
             assert "hermes-auto" in app._system_prompt
 
-    async def test_sin_raices_prefijo_con_regla_destilado(
+    async def test_sin_raices_prefijo_con_skills_builtin(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """C7: sin skills aun asi el bloque # SKILLS va — con la regla de
-        destilado (es el contrato nuevo: libreria vacia = cuando mas se
-        necesita que el agente sepa escribir skills)."""
+        """s28+C7: sin flag y sin ~/.hermes/skills el prefijo SÍ lleva # SKILLS —
+        la librería builtin del arnés (handoff) siempre está disponible Y la
+        regla de destilado va siempre (librería vacía = cuando más se necesita
+        que el agente sepa escribir skills). Sin catálogo ajeno no hay más."""
         monkeypatch.chdir(tmp_path)
         fake_home = tmp_path / "home"
         fake_home.mkdir()
@@ -358,6 +359,7 @@ class TestTuiSkillsE3d:
             assert "# SKILLS" in app._system_prompt
             assert "REGLA DE DESTILADO" in app._system_prompt
             assert "skill_manage" in app._system_prompt
+            assert "handoff" in app._system_prompt  # la skill del muro
 
 
 class TestTuiFinishSession:

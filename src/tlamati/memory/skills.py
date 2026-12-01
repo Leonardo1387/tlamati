@@ -465,6 +465,15 @@ def dominios_skill_root() -> Path:
     return Path.home() / ".local" / "share" / "tlamati" / "dominios"
 
 
+def builtin_skill_root() -> Path:
+    """s28: skills empaquetadas con el arnés (raíz del paquete `tlamati/skills`).
+    Viven en la instalación, ALWAYS-LAST: cualquier skill de proyecto/usuario/
+    extra/hermes con el mismo nombre gana (first-root-wins). Son el último
+    recurso del arnés (p.ej. `handoff`: reglas genéricas cuando el proyecto no
+    define las suyas)."""
+    return Path(__file__).resolve().parent.parent / "skills"
+
+
 def default_skill_roots(cwd: Path, extra: list[Path] | None = None) -> list[Path]:
     """Project first (overrides), then user, then dominios (C9), then extra
     dirs, then hermes.
@@ -472,7 +481,11 @@ def default_skill_roots(cwd: Path, extra: list[Path] | None = None) -> list[Path
     E3d: ``~/.hermes/skills`` is appended ALWAYS-LAST whenever it exists
     (founder decision 19-nov, option A: zero commands — `tlamati` bare sees
     the hermes library). Last position means an explicit project/user/extra
-    root still wins on name collisions (first root wins dedupe)."""
+    root still wins on name collisions (first root wins dedupe).
+
+    s28: the BUILTIN package root now occupies the true last seat — the
+    harness's own skills are the fallback, never the authority over anything
+    the user wrote (hermes library included)."""
     roots = [
         cwd / ".tlamati" / "skills",
         Path.home() / ".local" / "share" / "tlamati" / "skills",
@@ -483,4 +496,5 @@ def default_skill_roots(cwd: Path, extra: list[Path] | None = None) -> list[Path
     hermes = hermes_skill_root()
     if hermes.is_dir() and hermes not in roots:
         roots.append(hermes)
+    roots.append(builtin_skill_root())
     return roots
