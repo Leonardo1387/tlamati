@@ -3,7 +3,7 @@ name = "tlamati"
 version = "2.1.0"
 description = "Local-first, provider-agnostic agentic harness. The model is a plugin."
 readme = "README.md"
-license = "Apache-2.0"
+# BSL 1.1 (source-available): ver archivo LICENSE. Sin classifier SPDX de OSI.
 requires-python = ">=3.12"
 authors = [{ name = "Leonardo Gutiérrez" }]
 keywords = ["agent", "harness", "llm", "cli", "local-first"]

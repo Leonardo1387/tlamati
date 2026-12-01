@@ -7,7 +7,8 @@ permissions, the audit trail, the context budget. Evidence says the harness
 matters as much as the model — removing weak tools lifted Vercel's agent from
 80% to 100% on the same model; Terminal-Bench showed +17pts from harness
 changes alone. Tlamati is that idea, built in ~5k lines of dependency-light
-Python (stdlib + httpx), Apache-2.0.
+Python (stdlib + httpx), source-available under BSL 1.1 (personal use free;
+organizational use requires a license — see LICENSE).
 
 ```
 pip install "git+https://github.com/Leonardo1387/tlamati"          # core (headless)
@@ -214,6 +215,10 @@ reporting section there.
 
 ## License
 
-Apache-2.0. Donors acknowledged: hermes-agent (MIT), qwen-code (Apache-2.0),
-codex (Apache-2.0), opencode (MIT), gemini-cli (Apache-2.0) — semantics and
-architecture learned, code written from scratch.
+BSL 1.1 (Business Source License). Personal, non-commercial use is free; any
+use by or on behalf of an organization (companies, universities, schools)
+requires a commercial license from the Licensor. Each version converts to
+Apache-2.0 automatically four years after publication. Donors acknowledged:
+hermes-agent (MIT), qwen-code (Apache-2.0), codex (Apache-2.0), opencode (MIT),
+gemini-cli (Apache-2.0) — semantics and architecture learned, code written from
+scratch.
