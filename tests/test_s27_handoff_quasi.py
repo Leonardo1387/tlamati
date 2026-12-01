@@ -25,10 +25,10 @@ import pytest
 from tlamati.cli import resolve_checkpoint_turns
 from tlamati.context.budget import Budget
 from tlamati.context.compaction import (
+    SUMMARY_SYSTEM,
     CompactionConfig,
     Compactor,
     ModelSummarizer,
-    SUMMARY_SYSTEM,
 )
 from tlamati.core.loop import QuasiStallConfig, run_loop
 from tlamati.core.messages import (

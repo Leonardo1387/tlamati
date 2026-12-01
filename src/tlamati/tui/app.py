@@ -68,8 +68,8 @@ from tlamati.cli import (
     DEFAULT_SYSTEM,
     _resolve_api_key,
     load_config,
-    resolve_context_window,
     resolve_checkpoint_turns,
+    resolve_context_window,
     resolve_summary_trigger,
 )
 from tlamati.context.budget import Budget

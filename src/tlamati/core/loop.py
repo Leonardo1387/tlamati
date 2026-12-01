@@ -70,7 +70,7 @@ class LoopState:
     # fingerprint del resultado) de las últimas llamadas a tools (runtime
     # puro; no se persiste). s27: el fingerprint deja de contar repeticiones
     # cuando el output cambió (re-run de pipeline con progreso ≠ bucle).
-    quasi_window: "deque[tuple[str, str]]" = field(default_factory=deque)
+    quasi_window: deque[tuple[str, str]] = field(default_factory=deque)
     quasi_last_warned: int = 0
     # s27 (auditoría 30-nov): número de checkpoint de handoff ya ejecutado
     # (turnos // checkpoint_turns). Evita re-resumir dentro del mismo bloque.
@@ -193,7 +193,7 @@ def _quasi_signature(calls: tuple[ToolCall, ...]) -> str | None:
 
 
 def _quasi_count(
-    signature: str, window: "deque[tuple[str, str]]", threshold: float, fingerprint: str = ""
+    signature: str, window: deque[tuple[str, str]], threshold: float, fingerprint: str = ""
 ) -> int:
     """Cuántas entradas de la ventana son cuasi-repetición REAL.
 
@@ -212,7 +212,7 @@ def _quasi_count(
     )
 
 
-def _result_fingerprint(results: list["ToolResult"]) -> str:
+def _result_fingerprint(results: list[ToolResult]) -> str:
     """s27 (auditoría 30-nov): huella del CONTENIDO de los tool results del
     turno. Medición: en s26 el aviso disparó 4 veces sobre trabajo real (el
     mismo script, lotes distintos) — un aviso con falsos positivos pierde
