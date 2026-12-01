@@ -8,6 +8,25 @@ Los cambios que rompen la superficie estable (STABILITY.md) se etiquetan
 
 ### Cambiado
 
+- **Handoff en vida + cuasi-stall con evidencia (s27, auditoría dogfooding
+  30-nov)** — medición: s26 compactó 291 mensajes (seq 128→400) en 821
+  caracteres y el fundador percibía "se pierde". (a) `SUMMARY_SYSTEM` ya NO
+  viaja huérfano: `ModelSummarizer.summarize` lo antepone al transcript con
+  contrato de 6 secciones (objetivo/estado/datos duros literales/hipótesis
+  refutadas/reglas del usuario/siguiente acción, piso 300-500 palabras).
+  (b) `compaction.checkpoint_turns` (default 90, 0=off): el loop fuerza un
+  resumen-handoff cada bloque de N turnos AUNQUE el presupuesto siga en "ok"
+  — una vez por bloque, compartido headless/TUI vía `resolve_checkpoint_turns`.
+  (c) El detector cuasi-stall ahora guarda (firma_args, fingerprint_sha256 del
+  resultado): repite SOLO si comando cuasi-idéntico Y salida cuasi-idéntica
+  (dígitos/whitespace normalizados). Los 4 falsos positivos de s26 (re-runs
+  de pipeline con lote nuevo) ya no apilan; el bucle real (mismo comando,
+  mismo error) sigue cayendo. (d) Las meta-tools MCP (`call_tool`,
+  `describe_toolset`, `list_toolsets`) llevan la regla de nombres cualificados
+  en su OWN description — viaja con los schemas, sobrevive la compactación
+  (los 9 errores MCP medidos eran todos adivinar toolset_name).
+  Tests: `tests/test_s27_handoff_quasi.py` (8).
+
 - **Muro: auto-continuar + compactación a 95k (s23)** — (a) el modal del
   muro de turnos ahora corre un TIMER de 180s: sin respuesta se decide
   CONTINUAR (fundador ausente = no cerrar), y "seguir" quita el tope

@@ -69,6 +69,7 @@ from tlamati.cli import (
     _resolve_api_key,
     load_config,
     resolve_context_window,
+    resolve_checkpoint_turns,
     resolve_summary_trigger,
 )
 from tlamati.context.budget import Budget
@@ -638,7 +639,10 @@ class TlamatiApp(App[None]):
                 ]
             )
             self.compactor = Compactor(
-                CompactionConfig(summary_at_tokens=resolve_summary_trigger(cfg)),
+                CompactionConfig(
+                    summary_at_tokens=resolve_summary_trigger(cfg),
+                    checkpoint_turns=resolve_checkpoint_turns(cfg),
+                ),
                 summarizer,
             )
         except (ValueError, OSError) as e:

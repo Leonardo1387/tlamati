@@ -212,6 +212,16 @@ def resolve_summary_trigger(cfg: dict[str, Any]) -> int:
         return 95_000
 
 
+def resolve_checkpoint_turns(cfg: dict[str, Any]) -> int:
+    """s27: checkpoint de handoff cada N turnos — config
+    compaction.checkpoint_turns (default 90; 0 = desactivado). Medición
+    auditoría 30-nov: s26 compactó 291 msgs de golpe en 821 chars."""
+    try:
+        return int((cfg.get("compaction") or {}).get("checkpoint_turns", 90))
+    except (TypeError, ValueError):
+        return 90
+
+
 def resolve_quasi_stall(cfg: dict[str, Any]) -> QuasiStallConfig | None:
     """T1: config `stall.*` → QuasiStallConfig (None = desactivado).
 
@@ -908,7 +918,10 @@ async def _run_headless(args: argparse.Namespace) -> int:
             ]
         )
         compactor = Compactor(
-            CompactionConfig(summary_at_tokens=resolve_summary_trigger(cfg)),
+            CompactionConfig(
+                summary_at_tokens=resolve_summary_trigger(cfg),
+                checkpoint_turns=resolve_checkpoint_turns(cfg),
+            ),
             summarizer,
         )
 

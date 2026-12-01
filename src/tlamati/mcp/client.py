@@ -345,6 +345,18 @@ def make_mcp_tools(client: MCPTransport) -> list[Tool]:
         if not isinstance(schema, dict):
             schema = {"type": "object"}
         description = str(raw.get("description") or f"(servidor MCP {server} no dio descripción)")
+        # s27 (auditoría 30-nov): los 9 errores MCP medidos en 9 sesiones fueron
+        # TODOS adivinar formato de toolset_name ("SceneTools" en vez del nombre
+        # cualificado) o meter tool_name="describe_toolset" dentro de call_tool.
+        # La regla vive en la description de las tools del servidor porque el
+        # system prompt se compacta pero los schemas viajan SIEMPRE.
+        if remote_name in ("call_tool", "describe_toolset", "list_toolsets"):
+            description += (
+                "\n\nREGLA: usa nombres EXACTOS tal como los devolvió "
+                "list_toolsets/describe_toolset (nombres cualificados completos, "
+                "nunca los acortes ni adivines; no metas meta-tools como "
+                "tool_name dentro de call_tool)."
+            )
 
         async def _run(
             args: dict[str, Any], _client: MCPTransport = client, _remote: str = remote_name

@@ -22,6 +22,7 @@ never mutated ("caching is sacred").
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import random
 import re
@@ -65,10 +66,15 @@ class LoopState:
     usage: Usage = field(default_factory=Usage)
     turns: int = 0
     pending_interjection: str | None = None
-    # T1 (cuasi-stall): ventana deslizante de firmas NORMALIZADAS de las
-    # últimas llamadas a tools (runtime puro; no se persiste).
-    quasi_window: deque[str] = field(default_factory=deque)
+    # T1 (cuasi-stall): ventana deslizante de (firma NORMALIZADA de args,
+    # fingerprint del resultado) de las últimas llamadas a tools (runtime
+    # puro; no se persiste). s27: el fingerprint deja de contar repeticiones
+    # cuando el output cambió (re-run de pipeline con progreso ≠ bucle).
+    quasi_window: "deque[tuple[str, str]]" = field(default_factory=deque)
     quasi_last_warned: int = 0
+    # s27 (auditoría 30-nov): número de checkpoint de handoff ya ejecutado
+    # (turnos // checkpoint_turns). Evita re-resumir dentro del mismo bloque.
+    checkpoint_done: int = 0
 
 
 @dataclass(frozen=True)
@@ -186,9 +192,41 @@ def _quasi_signature(calls: tuple[ToolCall, ...]) -> str | None:
     return _WS_RE.sub(" ", _DIGITS_RE.sub("#", raw))
 
 
-def _quasi_count(signature: str, window: deque[str], threshold: float) -> int:
-    """Cuántas firmas de la ventana son cuasi-idénticas (ratio ≥ threshold)."""
-    return sum(1 for prev in window if SequenceMatcher(None, prev, signature).ratio() >= threshold)
+def _quasi_count(
+    signature: str, window: "deque[tuple[str, str]]", threshold: float, fingerprint: str = ""
+) -> int:
+    """Cuántas entradas de la ventana son cuasi-repetición REAL.
+
+    s27: la ventana guarda (firma_args, fingerprint_resultado). Se cuenta solo
+    si args cuasi-idénticos (ratio ≥ threshold) Y el resultado del turno es
+    idéntico (mismo fingerprint) — el bucle patológico es «mismo comando,
+    mismo resultado». Un re-run de pipeline con output nuevo (lote 2, lote 3)
+    NO es bucle aunque los args se parezcan. Turno actual sin results
+    (fingerprint="") = solo args (no hay evidencia de salida que comparar);
+    entradas antiguas sin fingerprint tampoco se comparan por salida."""
+    return sum(
+        1
+        for prev_sig, prev_fp in window
+        if SequenceMatcher(None, prev_sig, signature).ratio() >= threshold
+        and (not fingerprint or not prev_fp or prev_fp == fingerprint)
+    )
+
+
+def _result_fingerprint(results: list["ToolResult"]) -> str:
+    """s27 (auditoría 30-nov): huella del CONTENIDO de los tool results del
+    turno. Medición: en s26 el aviso disparó 4 veces sobre trabajo real (el
+    mismo script, lotes distintos) — un aviso con falsos positivos pierde
+    credibilidad y enmascara el bucle de verdad (mismo comando, MISMO error).
+    Turno sin results = cadena vacía (comodín)."""
+    if not results:
+        return ""
+    h = hashlib.sha256()
+    for r in results:
+        h.update(b"\x00")
+        h.update(str(r.is_error).encode())
+        body = _WS_RE.sub(" ", _DIGITS_RE.sub("#", r.content[:4000]))
+        h.update(body.encode("utf-8", "replace"))
+    return h.hexdigest()[:12]
 
 
 QUASI_WARN_TEMPLATE = (
@@ -637,7 +675,16 @@ async def _run_inner(
             and compactor.config.summary_at_tokens > 0
             and breakdown.total >= compactor.config.summary_at_tokens
         )
-        if compactor is not None and (breakdown.status != "ok" or absolute_trigger):
+        # s27 (auditoría 30-nov): checkpoint de handoff cada checkpoint_turns
+        # turnos, aunque el presupuesto no lo pida. El fundador midió sesiones
+        # de 150-290 turns compactadas de golpe (291 msgs → 821 chars): el
+        # estado fino moría en la compactación y la percepción era "se pierde".
+        # Resumen periódico + SUMMARY_SYSTEM = handoff incremental en vida.
+        ck = compactor.config.checkpoint_turns if compactor is not None else 0
+        force_summary = ck > 0 and (state.turns // ck) > state.checkpoint_done
+        if compactor is not None and (
+            breakdown.status != "ok" or absolute_trigger or force_summary
+        ):
             # A6: compact the SUFFIX only, at a message boundary (golden rule:
             # never mutate the cacheable prefix; never mid-stream).
             # s23: ALSO fires on the absolute trigger (summary_at_tokens) even
@@ -649,8 +696,15 @@ async def _run_inner(
                 tools=tool_specs,
                 budget=budget,
                 status=breakdown.status,
+                force_summary=force_summary,
             )
             if report is not None:
+                # El checkpoint se da por hecho tambien si un disparo por
+                # presupuesto/resumen ya cubrio el bloque (evita re-resumir).
+                if force_summary or report.summarized > 0:
+                    state.checkpoint_done = max(
+                        state.checkpoint_done, state.turns // ck if ck > 0 else 0
+                    )
                 state.usage = state.usage + report.usage
                 # T2: si un rango crudo fue reemplazado por un resumen, avisar
                 # al sink de persistencia con el rango de seqs de DB cubierto
@@ -728,6 +782,7 @@ async def _run_inner(
             return _result(state, final_text=last_text, stop_reason="end_turn")
 
         # Execute tools sequentially (deterministic, audit-friendly).
+        turn_results: list[ToolResult] = []
         for tc in assistant.tool_calls:
             if control is not None and control.abort:
                 raise _Abort(assistant.content or last_text)
@@ -740,6 +795,7 @@ async def _run_inner(
                 on_event("tool_run", {"name": tc.name, "args": tc.arguments})
                 result = await tools.execute(tc.name, tc.arguments, tc.id)
             on_event("tool_result", {"id": tc.id, "is_error": result.is_error})
+            turn_results.append(result)
             tool_msg = Message(role="tool", tool_result=result)
             _append(state, tool_msg, on_message)
 
@@ -749,8 +805,9 @@ async def _run_inner(
         if quasi_stall is not None and quasi_stall.enabled and assistant.tool_calls:
             qsig = _quasi_signature(assistant.tool_calls)
             assert qsig is not None  # tool_calls no vacío ⇒ firma no None
-            matches = _quasi_count(qsig, state.quasi_window, quasi_stall.similarity)
-            state.quasi_window.append(qsig)
+            qfp = _result_fingerprint(turn_results)
+            matches = _quasi_count(qsig, state.quasi_window, quasi_stall.similarity, qfp)
+            state.quasi_window.append((qsig, qfp))
             if len(state.quasi_window) > quasi_stall.window:
                 state.quasi_window.popleft()
             if matches >= quasi_stall.ask_count:

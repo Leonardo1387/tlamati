@@ -8,7 +8,22 @@ and follow the deprecation rule documented there.
 
 ## Unreleased
 
-(empty)
+### Changed
+
+- **Living handoff + evidence-aware quasi-stall (s27, dogfood audit
+  30-nov)** — measured: s26 compacted 291 messages (seq 128→400) into 821
+  chars, which is what felt like "getting lost". (a) `ModelSummarizer` now
+  prepends `SUMMARY_SYSTEM` to the transcript with a 6-section handoff
+  contract (objective/state/verbatim hard data/refuted hypotheses/user
+  rules/next action, 300–500 words). (b) `compaction.checkpoint_turns`
+  (default 90): the loop forces a summary-handoff every N turns even when
+  the budget is still "ok" (once per block; shared resolver for headless
+  and TUI). (c) The quasi-stall window now stores (args-signature,
+  result-fingerprint): only same-command-SAME-output counts as repetition,
+  killing s26's 4 false positives on legitimate pipeline re-runs. (d) MCP
+  meta-tools carry the qualified-name rule in their own description (it
+  travels with the schemas and survives compaction). Tests:
+  `tests/test_s27_handoff_quasi.py` (8).
 
 ## v2.1.0 (2026-11-26)
 

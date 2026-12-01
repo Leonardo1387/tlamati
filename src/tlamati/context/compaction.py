@@ -62,11 +62,24 @@ DEFAULT_COMPACTABLE_TOOLS: frozenset[str] = frozenset(
 )
 
 SUMMARY_SYSTEM = (
-    "Eres un compresor de contexto de un agente de terminal. Resume la "
-    "conversación parcial que recibas preservando TODO lo accionable: estado "
-    "de la tarea, archivos tocados (rutas exactas), cambios hechos, errores "
-    "encontrados y su resolución, y el siguiente paso pendiente. Sé denso y "
-    "factual; sin saludos ni relleno. Máximo ~300 palabras."
+    "Eres el mecanismo de handoff de contexto de un agente de terminal. El "
+    "agente que lee tu resumen NO tiene acceso a la conversación cruda: debe "
+    "continuar el trabajo SOLO con tu texto. Resume la conversación parcial "
+    "preservando TODO lo accionable, en este orden:\n"
+    "1. OBJETIVO: qué se está pidiendo y en qué fase (P0/P1...) se está.\n"
+    "2. ESTADO: qué quedó HECHO y VERIFICADO (con la evidencia: rutas, "
+    "comandos, resultados numéricos) y qué quedó ABIERTO.\n"
+    "3. DATOS DUROS: medidas, números, nombres de assets/archivos, rutas "
+    "exactas, IDs de sesión, valores de config — cárgalos literales, NO los "
+    "parafrasees (parafrasear una medida la destruye).\n"
+    "4. HIPÓTESIS REFUTADAS: qué se intentó y NO funcionó, y por qué (el "
+    "agente no debe repetir esos caminos).\n"
+    "5. REGLAS VIGENTES: instrucciones del usuario dadas a mitad de corrida "
+    "(tono, restricciones, aprobaciones amplias) que siguen aplicando.\n"
+    "6. SIGUIENTE ACCIÓN CONCRETA: el próximo comando o archivo exacto.\n"
+    "Sé denso y factual; sin saludos ni relleno. Extensión objetivo: 300-500 "
+    "palabras; prioriza conservar los puntos 3 y 4 aunque recortes los "
+    "demás. Si un dato no lo sabes, omítelo; NUNCA lo inventes."
 )
 
 
@@ -83,6 +96,13 @@ class CompactionConfig:
     # independiente del ratio de la ventana (95k en 128k son solo 74% — el
     # warn/hard por ratio llegaba tarde). 0 = desactivado (solo ratios).
     summary_at_tokens: int = 95_000
+    # s27 (auditoría dogfooding 30-nov): checkpoint de handoff cada N turnos,
+    # AUNQUE el presupuesto no lo pida. Medición: la sesión 26 compactó 291
+    # mensajes (seq 128→400) en 821 caracteres — el estado fino se evaporaba y
+    # el fundador percibía "se pierde". El resumen periódico con instrucciones
+    # (SUMMARY_INSTRUCTION) convierte la compactación en handoff incremental.
+    # 90 ≈ el punto donde una corrida típica toca 95-100k tokens. 0 = off.
+    checkpoint_turns: int = 90
 
 
 @dataclass(frozen=True)
@@ -122,6 +142,11 @@ class ModelSummarizer:
     Each provider is tried in order; a ProviderError, an error MessageEnd, or
     an empty summary advances to the next model. Usage from the successful
     call is returned so the loop can account for it.
+
+    s27 (auditoría 30-nov): ANTES se mandaba la transcripción SIN ninguna
+    instrucción — el modelo devolvía lo que quería (medido: 291 mensajes →
+    821 chars). SUMMARY_INSTRUCTION fija el contrato: el resumen es un
+    HANDOFF incremental para que el mismo agente continúe sin el crudo.
     """
 
     def __init__(self, providers: Sequence[Provider], max_transcript_chars: int = 60_000) -> None:
@@ -136,7 +161,9 @@ class ModelSummarizer:
                 out_parts: list[str] = []
                 usage = Usage()
                 failed = False
-                messages = [Message(role="user", content=text)]
+                messages = [
+                    Message(role="user", content=SUMMARY_SYSTEM + "\n\n" + text)
+                ]
                 async for ev in provider.stream(messages, ()):
                     if isinstance(ev, TextDelta):
                         out_parts.append(ev.text)
@@ -272,6 +299,7 @@ class Compactor:
         tools: Sequence[ToolSpec],
         budget: Budget,
         status: str,
+        force_summary: bool = False,
     ) -> tuple[list[Message], CompactionReport | None]:
         cfg = self.config
         tokens_before = budget.breakdown(system, tools, history).total
@@ -283,9 +311,13 @@ class Compactor:
         summarized = 0
 
         # s23: resumen con trigger absoluto (summary_at_tokens) AUNQUE el
-        # status por ratio siga en "ok" — 95k en ventana de 128k es 74%.
-        should_summarize = status == "exceeded" or (
-            cfg.summary_at_tokens > 0 and tokens_before >= cfg.summary_at_tokens
+        # status por ratio siga en "ok" — 95k en 128k son solo 74%.
+        # s27: force_summary = checkpoint por turnos (loop) — handoff
+        # incremental aunque el presupuesto todavía tenga espacio.
+        should_summarize = (
+            status == "exceeded"
+            or force_summary
+            or (cfg.summary_at_tokens > 0 and tokens_before >= cfg.summary_at_tokens)
         )
         if should_summarize and self.summarizer is not None:
             n = len(new_history)
