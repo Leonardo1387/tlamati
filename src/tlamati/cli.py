@@ -1133,6 +1133,36 @@ def _fetch_openrouter_models(base_url: str, api_key: str) -> list[dict[str, Any]
     return list(data.get("data", data if isinstance(data, list) else []))
 
 
+def _verify_api_key(base_url: str, api_key: str) -> str | None:
+    """Valida la key DE VERDAD. Devuelve None si es válida, o el motivo del fallo.
+
+    /models es público en OpenRouter: responde 200 con key inválida — por eso
+    el doctor dio falso ✓ al cliente #1 mientras el chat hacía 401. GET /key
+    sí exige key válida y no gasta tokens."""
+    import httpx
+
+    if "openrouter.ai" not in base_url:
+        return None  # /key es específico de OpenRouter; en otros no hay forma gratis
+    auth = "Bearer " + api_key
+    try:
+        resp = httpx.get(
+            base_url.rstrip("/") + "/key",
+            headers={"Authorization": auth},
+            timeout=15,
+        )
+    except Exception as e:
+        return f"no se pudo validar ({type(e).__name__}: {e})"
+    if resp.status_code == 200:
+        return None
+    if resp.status_code == 401:
+        return (
+            "RECHAZADA por OpenRouter (401 User not found): la key fue revocada, "
+            "expiró o está mal copiada. Genera una nueva en https://openrouter.ai/keys "
+            "y actualiza provider.api_key en ~/.config/tlamati/config.yaml"
+        )
+    return f"HTTP {resp.status_code} al validar la key"
+
+
 # Familias "principales" que el wizard muestra por default (Enter), en orden de
 # exhibición. La lista cruda de OpenRouter trae 400+ ids con variantes :batch,
 # :free y routers (openrouter/auto) que solo hacen ruido — mismo patrón que el
@@ -1242,6 +1272,12 @@ def _run_doctor() -> int:
     # 3. Proveedor -----------------------------------------------------------------
     print("\n3) PROVEEDOR")
     if api_key:
+        problema = _verify_api_key(base_url, api_key)
+        if problema:
+            print(f"  ✗ {problema}")
+            fallos += 1
+        else:
+            print("  ✓ la key es aceptada por el proveedor")
         try:
             models = _fetch_openrouter_models(base_url, api_key)
             ids = {str(m.get("id")) for m in models if isinstance(m, dict)}

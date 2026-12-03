@@ -81,6 +81,7 @@ class TestDoctor:
             return [{"id": cli.DEFAULT_MODEL}]
 
         monkeypatch.setattr(cli, "_fetch_openrouter_models", fake_fetch)
+        monkeypatch.setattr(cli, "_verify_api_key", lambda base_url, key: None)
         return state
 
     def test_sin_key_falla_con_exit_1(self, offline: dict[str, Any]) -> None:
@@ -120,6 +121,18 @@ class TestDoctor:
         out = capsys.readouterr().out
         assert "GANA" in out and "se ignora" in out
         assert "fuente: provider.api_key" in out
+
+    def test_key_rechazada_por_proveedor_falla(
+        self, offline: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """401 del cliente #1: /models es público (falso ✓), /key es la prueba real."""
+        monkeypatch.setattr(cli, "_verify_api_key", lambda b, k: "RECHAZADA (401)")
+        cfg = Path.home() / ".config" / "tlamati"
+        cfg.mkdir(parents=True)
+        (cfg / "config.yaml").write_text(
+            f"provider:\n  api_key: sk-muerta\n  model: {cli.DEFAULT_MODEL}\n"
+        )
+        assert _run_doctor() == 1
 
     def test_proveedor_caido_falla(
         self, offline: dict[str, Any], monkeypatch: pytest.MonkeyPatch
