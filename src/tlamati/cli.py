@@ -130,16 +130,22 @@ def resolve_mcp_servers(
 
 
 def _resolve_api_key(cfg_provider: dict[str, Any]) -> str:
+    # 1. api_key directo en config (sin necesidad de variable de entorno)
+    direct = cfg_provider.get("api_key", "").strip()
+    if direct:
+        return direct
+    # 2. api_key_env -> leer del entorno
     key = cfg_provider.get("api_key_env") or "OPENROUTER_API_KEY"
     value = os.environ.get(key, "")
     if not value:
-        # fallback dev: ~/.hermes/.env (misma máquina, mismo dueño)
+        # 3. fallback dev: ~/.hermes/.env (misma máquina, mismo dueño)
         env_file = Path.home() / ".hermes" / ".env"
         prefix = f"{key}="
         if env_file.is_file():
             for line in env_file.read_text().splitlines():
                 if line.startswith(prefix):
                     value = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    break
     return value
 
 
@@ -620,7 +626,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
             },
         )
     if not api_key:
-        msg = "tlamati: falta la API key (OPENROUTER_API_KEY o config provider.api_key_env)"
+        msg = "tlamati: falta la API key (provider.api_key en tlamati.yaml, OPENROUTER_API_KEY, o provider.api_key_env)"
         print(msg, file=sys.stderr)
         if emitter is not None:
             emitter.emit_error("api_key", msg)

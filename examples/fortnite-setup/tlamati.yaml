@@ -5,11 +5,13 @@
 # =============================================================================
 
 provider:
-  # Cambia esto por tu modelo preferido. Claude Sonnet 4 funciona muy bien
-  # para tareas de Blender y Unreal.
+  # Pega tu API key de OpenRouter aqui (la forma mas facil — sin variables de entorno):
+  api_key: "sk-or-v1-..."
+  # Cambia esto por tu modelo preferido:
   model: anthropic/claude-sonnet-4-6
   base_url: https://openrouter.ai/api/v1
-  api_key_env: OPENROUTER_API_KEY
+  # O si prefieres usar variable de entorno, comenta api_key y descomenta:
+  # api_key_env: OPENROUTER_API_KEY
 
 general:
   max_turns: 90

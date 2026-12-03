@@ -99,7 +99,8 @@ override config; config overrides defaults.
 provider:                     # all keys optional; flags override
   model: qwen/qwen3-coder
   base_url: https://openrouter.ai/api/v1
-  api_key_env: OPENROUTER_API_KEY   # env var holding the key (default: this one)
+  api_key: "sk-or-v1-..."     # ① pega tu key aqui (la forma mas facil)
+  # api_key_env: OPENROUTER_API_KEY  # ② o usa variable de entorno
 
 general:
   max_turns: 90               # turn wall; <=0 = yolo (context budget still caps)
