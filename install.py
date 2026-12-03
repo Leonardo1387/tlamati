@@ -285,6 +285,7 @@ def prueba_humo(tl: str, total: int, n: int) -> bool:
     print(f"  ⚠ Falló (código {r.returncode}). Salida:")
     print((r.stdout or "")[-800:])
     print((r.stderr or "")[-800:])
+    print("  Diagnóstico completo sin costo:  tlamati doctor")
     return False
 
 

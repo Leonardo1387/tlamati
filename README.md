@@ -165,6 +165,20 @@ When the turn wall is hit in the TUI, tlamati offers **"continúa"** (resume
 with history intact) or **"resumen"** (model-summarized compaction, cost
 counted) — never a dead stop.
 
+## Troubleshooting
+
+```bash
+tlamati doctor
+```
+
+Free, no LLM, no tokens spent. Checks, in order: which config file is being
+read (and from which path), where your API key resolved from (config, env var,
+or the dev-only `~/.hermes/.env` fallback), whether the provider responds and
+your configured model actually exists in its catalog, optional deps
+(bwrap/rg/textual), and declared MCP servers. Exit code 0 = healthy, 1 = fix
+the failures listed. If `tlamati` says "falta la API key", the error now lists
+every path it checked — and doctor tells you why.
+
 ## Evals
 
 **Frontier numbers (H9 v4 — long-horizon cascade task, 36-110 turns, ×3

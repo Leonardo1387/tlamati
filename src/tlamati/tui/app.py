@@ -503,7 +503,10 @@ class TlamatiApp(App[None]):
             base_url = str(cfg_provider.get("base_url") or DEFAULT_BASE_URL)
             api_key = _resolve_api_key(cfg_provider)
             if not api_key:
-                self.setup_error = "falta la API key (OPENROUTER_API_KEY)"
+                self.setup_error = (
+                    "falta la API key (provider.api_key en el config u "
+                    "OPENROUTER_API_KEY) — corre `tlamati doctor` para diagnosticar"
+                )
                 return
             self._base_url = base_url
             self._api_key = api_key

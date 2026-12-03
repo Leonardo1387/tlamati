@@ -129,24 +129,49 @@ def resolve_mcp_servers(
     return parse_mcp_config(mcp_cfg.get("mcp"))
 
 
-def _resolve_api_key(cfg_provider: dict[str, Any]) -> str:
-    # 1. api_key directo en config (sin necesidad de variable de entorno)
+def _resolve_api_key_with_source(cfg_provider: dict[str, Any]) -> tuple[str, str]:
+    """Como _resolve_api_key pero devuelve (key, fuente) para diagnóstico.
+
+    Fuente: 'provider.api_key' | 'env:VAR' | '~/.hermes/.env' | '' (nada).
+    La tercera fuente es un fallback DEV: existe en la máquina del autor, NO
+    en la del usuario — por eso doctor la señala como aviso."""
     direct = cfg_provider.get("api_key", "").strip()
     if direct:
-        return direct
-    # 2. api_key_env -> leer del entorno
+        return direct, "provider.api_key"
     key = cfg_provider.get("api_key_env") or "OPENROUTER_API_KEY"
     value = os.environ.get(key, "")
-    if not value:
-        # 3. fallback dev: ~/.hermes/.env (misma máquina, mismo dueño)
-        env_file = Path.home() / ".hermes" / ".env"
-        prefix = f"{key}="
-        if env_file.is_file():
-            for line in env_file.read_text().splitlines():
-                if line.startswith(prefix):
-                    value = line.split("=", 1)[1].strip().strip('"').strip("'")
-                    break
-    return value
+    if value:
+        return value, f"env:{key}"
+    env_file = Path.home() / ".hermes" / ".env"
+    prefix = f"{key}="
+    if env_file.is_file():
+        for line in env_file.read_text().splitlines():
+            if line.startswith(prefix):
+                return line.split("=", 1)[1].strip().strip('"').strip("'"), "~/.hermes/.env"
+    return "", ""
+
+
+def _resolve_api_key(cfg_provider: dict[str, Any]) -> str:
+    # 1. api_key directo en config (sin necesidad de variable de entorno)
+    # 2. api_key_env -> leer del entorno
+    # 3. fallback dev: ~/.hermes/.env (misma máquina, mismo dueño)
+    return _resolve_api_key_with_source(cfg_provider)[0]
+
+
+def _api_key_missing_message(cfg_provider: dict[str, Any]) -> str:
+    """Mensaje de error honesto: qué se buscó y dónde (onboarding del cliente
+    mostró que sin esto el usuario no sabe que su yaml no se está leyendo)."""
+    encontradas = [str(p) for p in CONFIG_PATHS if p.is_file()]
+    ruta_cfg = encontradas[0] if encontradas else "ningún config encontrado"
+    var = cfg_provider.get("api_key_env") or "OPENROUTER_API_KEY"
+    return (
+        "tlamati: falta la API key. Revisé, en orden:\n"
+        f"  1. provider.api_key en {ruta_cfg} "
+        f"(rutas: {', '.join(str(p) for p in CONFIG_PATHS)})\n"
+        f"  2. variable de entorno {var}\n"
+        "  3. ~/.hermes/.env (solo existe en máquinas con Hermes; no cuentes con ella)\n"
+        "Arregla uno de los dos primeros. Diagnóstico completo: tlamati doctor"
+    )
 
 
 def resolve_sandbox_flags(
@@ -454,11 +479,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "cmd",
         nargs="?",
-        choices=["sessions", "audit", "model", "memory"],
+        choices=["sessions", "audit", "model", "memory", "doctor"],
         help=(
             "'sessions' = list stored sessions; 'audit' = read the audit ledger; "
             "'model' = wizard interactivo proveedor->modelo->config (no LLM, free); "
-            "'memory status' = uso de MEMORY.md/USER.md + entradas frías (M8b, no LLM)"
+            "'memory status' = uso de MEMORY.md/USER.md + entradas frías (M8b, no LLM); "
+            "'doctor' = diagnóstico de instalación: config, API key, proveedor, deps"
         ),
     )
     p.add_argument(
@@ -626,7 +652,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
             },
         )
     if not api_key:
-        msg = "tlamati: falta la API key (provider.api_key en tlamati.yaml, OPENROUTER_API_KEY, o provider.api_key_env)"
+        msg = _api_key_missing_message(cfg_provider)
         print(msg, file=sys.stderr)
         if emitter is not None:
             emitter.emit_error("api_key", msg)
@@ -1164,6 +1190,110 @@ def _curate_models(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out + rest[:8]
 
 
+def _run_doctor() -> int:
+    """`tlamati doctor` — diagnóstico de instalación sin gastar tokens.
+
+    Nace del onboarding del primer cliente: la key "no conectaba" y no había
+    forma de ver QUÉ rutas/config se estaban leyendo realmente. Verifica:
+    config encontrada, resolución de API key (y su fuente), alcance del
+    proveedor, deps opcionales (bwrap/rg/textual) y servidores MCP.
+    """
+    import shutil
+
+    print("tlamati doctor\n")
+    fallos = 0
+    avisos = 0
+
+    # 1. Config -----------------------------------------------------------------
+    print("1) CONFIG")
+    cfg_path: Path | None = None
+    for p in CONFIG_PATHS:
+        marca = "✓" if p.is_file() else "·"
+        print(f"  {marca} {p}" + ("" if p.is_file() else "  (no existe)"))
+        if p.is_file() and cfg_path is None:
+            cfg_path = p
+    if cfg_path is None:
+        print("  ⚠ ningún config: se usarán defaults. Crea "
+              f"{CONFIG_PATHS[-1]} o usa install.py")
+        avisos += 1
+    cfg = load_config()
+    cfg_provider = cfg.get("provider") or {}
+    model = str(cfg_provider.get("model") or DEFAULT_MODEL)
+    base_url = str(cfg_provider.get("base_url") or DEFAULT_BASE_URL)
+    print(f"  model: {model}\n  base_url: {base_url}")
+
+    # 2. API key -----------------------------------------------------------------
+    print("\n2) API KEY")
+    api_key, fuente = _resolve_api_key_with_source(cfg_provider)
+    if api_key:
+        print(f"  ✓ key resuelta (fuente: {fuente}, {len(api_key)} chars)")
+        if fuente == "~/.hermes/.env":
+            print("  ⚠ proviene del fallback DEV (~/.hermes/.env). En otra máquina"
+                  " no existirá: ponla en el config o en OPENROUTER_API_KEY")
+            avisos += 1
+    else:
+        print("  ✗ SIN key. " + _api_key_missing_message(cfg_provider).split("\n", 1)[1])
+        fallos += 1
+
+    # 3. Proveedor -----------------------------------------------------------------
+    print("\n3) PROVEEDOR")
+    if api_key:
+        try:
+            models = _fetch_openrouter_models(base_url, api_key)
+            ids = {str(m.get("id")) for m in models if isinstance(m, dict)}
+            print(f"  ✓ {base_url} responde ({len(ids)} modelos)")
+            if model in ids:
+                print(f"  ✓ el modelo '{model}' existe en el catálogo")
+            elif ids:
+                print(f"  ✗ el modelo '{model}' NO está en el catálogo — la corrida"
+                      " fallará. Elige otro con: tlamati model")
+                fallos += 1
+        except Exception as e:
+            print(f"  ✗ no pude contactar {base_url}: {type(e).__name__}: {e}")
+            fallos += 1
+    else:
+        print("  · omitido (sin key)")
+
+    # 4. Dependencias -----------------------------------------------------------------
+    print("\n4) DEPENDENCIAS")
+    for nombre, proposito in (
+        ("bwrap", "sandbox del tool terminal (sin él: sin jaula)"),
+        ("rg", "search_files (sin él: degrade honesto)"),
+    ):
+        ruta = shutil.which(nombre)
+        print(f"  {'✓' if ruta else '⚠'} {nombre}: {ruta or 'no instalada — ' + proposito}")
+        if not ruta:
+            avisos += 1
+    try:
+        import textual  # noqa: F401
+        print("  ✓ textual (TUI) instalado")
+    except ModuleNotFoundError:
+        print("  ⚠ textual no instalado — la TUI no abrirá. Fix: pip install 'tlamati[tui]'")
+        avisos += 1
+
+    # 5. MCP -----------------------------------------------------------------
+    servidores, errores = resolve_mcp_servers(cfg, None)
+    if servidores or errores:
+        print("\n5) SERVIDORES MCP")
+        for s in servidores:
+            print(f"  · {s.name}: {getattr(s, 'url', getattr(s, 'command', '?'))}")
+        for err in errores:
+            print(f"  ✗ {err}")
+            fallos += 1
+        print("  (un MCP caído cuelga la TUI al arrancar: verifica que el"
+              " endpoint esté vivo)")
+
+    print()
+    if fallos:
+        print(f"RESULTADO: ✗ {fallos} fallo(s), {avisos} aviso(s) — arregla los fallos arriba")
+        return 1
+    if avisos:
+        print(f"RESULTADO: ✓ funciona, con {avisos} aviso(s)")
+    else:
+        print("RESULTADO: ✓ todo en orden")
+    return 0
+
+
 def _run_model(args: argparse.Namespace) -> int:
     """`tlamati model` — wizard interactivo: proveedor -> modelo -> config.yaml.
 
@@ -1367,6 +1497,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_sessions(args)
     if args.cmd == "model":
         return _run_model(args)
+    if args.cmd == "doctor":
+        return _run_doctor()
     if args.cmd == "memory":
         if args.cmd2 == "status":
             return _run_memory_status(args)
@@ -1381,7 +1513,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd is not None:
         print(
             f"tlamati: subcomando desconocido {args.cmd!r} "
-            "(existen: sessions, audit, model, memory)",
+            "(existen: sessions, audit, model, memory, doctor)",
             file=sys.stderr,
         )
         return 2
