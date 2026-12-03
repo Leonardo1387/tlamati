@@ -913,14 +913,25 @@ async def _run_headless(args: argparse.Namespace) -> int:
     # corrida, estable DENTRO de la corrida. Fail-soft: servidor caído = aviso
     # honesto + corrida sin él. ASK + produces_untrusted innegociables.
     mcp_clients: list[Any] = []
+    mcp_errors: list[tuple[str, str]] = []
     if not args.no_mcp:
-        servers, mcp_errors = resolve_mcp_servers(cfg, args.mcp_config)
-        for why in mcp_errors:
+        servers, mcp_config_errors = resolve_mcp_servers(cfg, args.mcp_config)
+        for why in mcp_config_errors:
             print(f"[mcp] aviso de config: {why}", file=sys.stderr)
         if servers:
             mcp_report = await load_mcp_servers(servers)
             mcp_clients = list(mcp_report.clients)
             tool_list.extend(mcp_report.tools)
+            mcp_errors = list(mcp_report.errors)
+
+    # Cliente #1 (03-dic): el modelo confabuló sobre sus conexiones MCP porque
+    # el harness nunca le dijo la verdad de la sesión. Inyectar el estado real
+    # (tools mcp__* cargadas + servidores fallidos) mata la alucinación de raíz.
+    from tlamati.mcp.client import status_prompt_block
+
+    system_prompt += "\n\n" + status_prompt_block(
+        [t.name for t in tool_list], mcp_errors
+    )
 
     tools = Registry(
         tool_list,
@@ -1153,6 +1164,20 @@ def _verify_api_key(base_url: str, api_key: str) -> str | None:
     except Exception as e:
         return f"no se pudo validar ({type(e).__name__}: {e})"
     if resp.status_code == 200:
+        try:
+            data = resp.json().get("data", {})
+        except Exception:
+            return None
+        # Cliente #1 (03-dic, ronda 2): una MANAGEMENT/PROVISIONING key pasa
+        # GET /key (200) pero OpenRouter la rechaza en /chat/completions con
+        # 401 "User not found". Delatarla aquí evita el falso verde.
+        if data.get("is_management_key") or data.get("is_provisioning_key"):
+            return (
+                "es una key ADMINISTRATIVA (management/provisioning): sirve para "
+                "gestionar keys vía API pero NO para chat — /chat/completions la "
+                "rechaza con 401 'User not found'. Crea una key NORMAL en "
+                "https://openrouter.ai/settings/keys y ponla en el config"
+            )
         return None
     if resp.status_code == 401:
         return (

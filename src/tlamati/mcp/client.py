@@ -108,6 +108,41 @@ class MCPReport:
     errors: list[tuple[str, str]] = field(default_factory=list)  # (servidor, motivo)
 
 
+def status_prompt_block(
+    tool_names: list[str],
+    errors: list[tuple[str, str]] | None = None,
+) -> str:
+    """Bloque de system prompt con el estado MCP REAL de la sesión.
+
+    Cliente #1 (03-dic): preguntó "¿tienes Blender por MCP?" y el modelo
+    respondió de memoria paramétrica — inventó "Multi-Client Protocol" y un
+    plugin inexistente. El harness sabe la verdad (tools mcp__* cargadas,
+    servidores fallidos); inyectarla mata la confabulación de raíz."""
+    servers: dict[str, int] = {}
+    for name in tool_names:
+        if name.startswith("mcp__"):
+            parts = name.split("__")
+            if len(parts) >= 2:
+                servers[parts[1]] = servers.get(parts[1], 0) + 1
+    lines = [
+        "## Estado MCP de ESTA sesión (dato real del harness, no memoria)",
+    ]
+    if servers:
+        for srv, n in sorted(servers.items()):
+            lines.append(f"- Servidor '{srv}' CONECTADO: {n} tools mcp__{srv}__* disponibles")
+    else:
+        lines.append(
+            "- NINGÚN servidor MCP conectado. No existen tools mcp__* en esta sesión."
+        )
+    for srv, why in errors or []:
+        lines.append(f"- Servidor '{srv}' FALLÓ: {why}")
+    lines.append(
+        "Si el usuario pregunta qué integraciones MCP tienes, responde SOLO con "
+        "esta lista. No inventes protocolos, plugins ni conexiones que no estén aquí."
+    )
+    return "\n".join(lines)
+
+
 def parse_mcp_config(raw: Any) -> tuple[list[MCPServerConfig], list[str]]:
     """Parsea el bloque ``mcp:`` del yaml. Devuelve (configs válidas, errores
     honestos por entrada inválida — nunca raise, patrón fail-soft)."""

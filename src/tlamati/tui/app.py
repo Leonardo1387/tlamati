@@ -389,6 +389,7 @@ class TlamatiApp(App[None]):
         sandbox: bool | None = None,
         sandbox_net: bool | None = None,
         mcp_tools: Sequence[Tool] = (),
+        mcp_errors: Sequence[tuple[str, str]] = (),
     ) -> None:
         super().__init__()
         self.workdir = workdir or Path.cwd()
@@ -398,6 +399,7 @@ class TlamatiApp(App[None]):
         # _setup_run cruzaría loops: asyncio.run anidado revienta y un
         # subprocess/Lock atado a otro loop es terreno de fallos silenciosos).
         self._mcp_tools: list[Tool] = list(mcp_tools)
+        self._mcp_errors: list[tuple[str, str]] = list(mcp_errors)
         # SEC.2: la TUI recibe los flags de sandbox IGUAL que headless (antes
         # llamaba make_tools() sin flags → red inalcanzable aunque el flag
         # existiera; mismo patrón que el pitfall #5 de E3d con --skills-dir).
@@ -533,6 +535,14 @@ class TlamatiApp(App[None]):
 
             system_prompt += "\n\n" + environment_block(
                 self.workdir, net=sandbox_net or not sandbox
+            )
+            # Cliente #1 (03-dic): el modelo confabuló sobre sus conexiones MCP
+            # porque el harness nunca le dijo la verdad de la sesión. Mismo
+            # bloque que headless: estado REAL (tools precargadas + fallos).
+            from tlamati.mcp.client import status_prompt_block
+
+            system_prompt += "\n\n" + status_prompt_block(
+                [t.name for t in self._mcp_tools], self._mcp_errors
             )
             instr = load_instructions(self.workdir)
             if instr.found:
@@ -1233,6 +1243,7 @@ async def run_tui_async(
 
     mcp_tools: list[Any] = []
     mcp_clients: list[Any] = []
+    mcp_load_errors: list[tuple[str, str]] = []
     if not no_mcp:
         servers, mcp_errors = resolve_mcp_servers(load_config(), mcp_config)
         for why in mcp_errors:
@@ -1241,6 +1252,7 @@ async def run_tui_async(
             report = await load_mcp_servers(servers)
             mcp_clients = list(report.clients)
             mcp_tools = list(report.tools)
+            mcp_load_errors = list(report.errors)
 
     app = TlamatiApp(
         workdir=workdir,
@@ -1252,6 +1264,7 @@ async def run_tui_async(
         sandbox=sandbox,
         sandbox_net=sandbox_net,
         mcp_tools=mcp_tools,
+        mcp_errors=mcp_load_errors,
     )
     try:
         await app.run_async()

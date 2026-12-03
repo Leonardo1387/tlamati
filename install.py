@@ -183,6 +183,14 @@ def validar_key_openrouter(key: str, base_url: str) -> tuple[bool, str]:
         with urllib.request.urlopen(req, timeout=15) as r:
             data = json.loads(r.read().decode())
             info = data.get("data", {})
+            # Cliente #1 (03-dic): una management/provisioning key pasa GET /key
+            # pero OpenRouter la rechaza en /chat/completions con 401
+            # "User not found". Delatarla aquí evita instalar con falso verde.
+            if info.get("is_management_key") or info.get("is_provisioning_key"):
+                return False, (
+                    "es una key ADMINISTRATIVA (management/provisioning): NO sirve "
+                    "para chat. Crea una key NORMAL en https://openrouter.ai/settings/keys"
+                )
             etiqueta = info.get("label") or info.get("user_id") or "OK"
             limite = info.get("limit")
             extra = f" (límite ${limite})" if limite else ""
