@@ -11,8 +11,8 @@ Python (stdlib + httpx), source-available under BSL 1.1 (personal use free;
 organizational use requires a license — see LICENSE).
 
 ```
-pip install "git+https://github.com/Leonardo1387/tlamati.git"          # core (headless)
-pip install "git+https://github.com/Leonardo1387/tlamati.git[tui]"  # + interactive terminal UI (textual)
+pip install "git+https://github.com/Leonardo1387/tlamati.git"                  # core (headless)
+pip install "tlamati[tui] @ git+https://github.com/Leonardo1387/tlamati.git"  # + interactive terminal UI (textual)
 ```
 
 Requires Python 3.12+. Optional system deps: `bwrap` (bubblewrap sandbox) and
