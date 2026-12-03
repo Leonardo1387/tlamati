@@ -17,7 +17,19 @@ Kit de inicio para usar tlamati con Blender y Unreal Engine en Windows.
 Ejecuta `setup_blender_mcp.bat`. Copia el addon a la carpeta de Blender.
 
 Luego abre Blender, ve a **Edit > Preferences > Add-ons**, busca "mcp" y activa
-**Blender MCP Server**. El servidor queda en puerto 9876.
+**Blender MCP Server**, y dale **Start**. El addon escucha un **socket TCP
+crudo** en puerto 9876 (JSON propio — NO es un servidor HTTP/MCP).
+
+tlamati no habla directo con ese socket: se conecta vía `uvx mcp-for-blender`
+(el servidor stdio oficial, declarado en `tlamati.yaml` como `command`), que
+traduce MCP <-> socket de Blender. Necesitas `uv` instalado (es el mismo que
+instala tlamati, así que ya lo tienes). La primera vez `uvx` baja el paquete.
+
+> Opcional pero recomendado: `uvx mcp-for-blender install-addon` instala la
+> versión MÁS RECIENTE del addon directamente en tu Blender. El addon de este
+> kit puede quedar desactualizado respecto al protocolo que espera el puente;
+> si ves el aviso "addon on disk is outdated", corre ese comando y reactiva el
+> addon en Blender.
 
 ### 2. Configurar el puente de Unreal Engine
 
@@ -75,16 +87,28 @@ automáticamente. Los más útiles para Fortnite:
 
 ## Solución de problemas
 
-**tlamati no ve Blender/Unreal**: los puentes son HTTP — verifica que los
-servidores estén vivos:
+**Diagnóstico general**: corre `tlamati doctor` — revisa config, API key
+(incluido el tipo: una key administrativa da 401 "User not found" en chat),
+proveedor, modelo y servidores MCP. Gratis, sin tokens.
+
+**tlamati no ve Unreal**: el puente de Unreal SÍ es HTTP — verifica que esté vivo:
 
 ```powershell
-curl http://127.0.0.1:9876          # Blender (debe responder)
 curl http://127.0.0.1:8000/mcp       # Unreal (debe responder si el editor esta abierto)
 ```
 
-**Error 401 de OpenRouter**: verifica tu `OPENROUTER_API_KEY`. Sin ella,
-tlamati no puede llamar a ningún modelo.
+**tlamati no ve Blender**: el addon NO es HTTP (es TCP crudo en 9876, no se
+puede probar con curl). Verifica en este orden:
+
+1. Blender abierto con el addon activado y **Start MCP Server** presionado
+2. `uvx mcp-for-blender` funciona (la primera vez tarda: descarga el paquete)
+3. Si el log dice "addon on disk is outdated": `uvx mcp-for-blender install-addon`
+   y reactiva el addon en Blender
+
+**Error 401 de OpenRouter**: revisa tu key con `tlamati doctor`. Causas típicas:
+key mal copiada, key expirada, o key ADMINISTRATIVA (management/provisioning —
+sirve para gestionar keys, no para chat; crea una normal en
+https://openrouter.ai/settings/keys).
 
 **Blender no arranca el servidor**: asegúrate de que el addon está ACTIVADO
 en Edit > Preferences > Add-ons (no basta con instalarlo).

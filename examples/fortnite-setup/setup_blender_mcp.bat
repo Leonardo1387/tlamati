@@ -80,11 +80,18 @@ echo ============================================
 echo  Instalacion completada.
 echo ============================================
 echo.
+echo  RECOMENDADO: instala mejor la version mas reciente del addon:
+echo    uvx mcp-for-blender install-addon
+echo  (el addon de este kit puede quedar desactualizado respecto al
+echo   puente; si el log dice "addon on disk is outdated", usa ese comando)
+echo.
 echo  Ahora abre Blender normalmente.
 echo  Ve a Edit - Preferences - Add-ons.
 echo  Busca "mcp" y activa "Blender MCP Server".
+echo  En el sidebar del 3D Viewport pulsa "Start MCP Server".
 echo.
-echo  El servidor MCP queda en puerto 9876.
+echo  El addon escucha un socket TCP en puerto 9876 (no es HTTP).
+echo  tlamati se conecta via "uvx mcp-for-blender" (ya esta en el yaml).
 echo  Luego arranca tlamati desde tu proyecto:
 echo    tlamati
 echo ============================================

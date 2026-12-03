@@ -27,14 +27,20 @@ sandbox:
 # Estos servidores deben estar corriendo ANTES de arrancar tlamati:
 #
 #   Blender:  abre Blender, activa el addon "Blender MCP Server"
-#             (Edit > Preferences > Add-ons > buscar "mcp")
-#   Unreal:   usa launch_unreal_mcp.bat para abrir tu proyecto
+#             (Edit > Preferences > Add-ons > buscar "mcp") y dale Start.
+#             El addon escucha un SOCKET TCP CRUDO en 9876 (JSON propio, NO
+#             es MCP HTTP) — por eso tlamati conecta vía `uvx blender-mcp`,
+#             el servidor stdio oficial que traduce MCP <-> socket de Blender.
+#             Requiere uv instalado (el mismo que instala tlamati).
+#   Unreal:   usa launch_unreal_mcp.bat para abrir tu proyecto. El plugin MCP
+#             oficial de UE 5.8 SÍ sirve Streamable HTTP en :8000/mcp.
 #
 mcp:
   servers:
-    # Blender MCP — puerto 9876 (addon blender_mcp_addon.py)
+    # Blender — puente stdio oficial hacia el addon en 9876 (paquete
+    # mcp-for-blender, ex blender-mcp). Verificado: handshake MCP 2024-11-05.
     - name: blender
-      url: "http://127.0.0.1:9876"
+      command: ["uvx", "mcp-for-blender"]
 
     # Unreal Engine MCP — puerto 8000 (flags -ModelContextProtocolStartServer)
     - name: unreal
