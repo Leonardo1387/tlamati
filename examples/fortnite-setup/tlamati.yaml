@@ -1,0 +1,53 @@
+# =============================================================================
+# Tlamati — config para Fortnite (Blender + Unreal Engine)
+# =============================================================================
+# Coloca este archivo en la raiz de tu proyecto y renombralo a tlamati.yaml
+# =============================================================================
+
+provider:
+  # Cambia esto por tu modelo preferido. Claude Sonnet 4 funciona muy bien
+  # para tareas de Blender y Unreal.
+  model: anthropic/claude-sonnet-4-6
+  base_url: https://openrouter.ai/api/v1
+  api_key_env: OPENROUTER_API_KEY
+
+general:
+  max_turns: 90
+  stall_repeats: 3
+
+sandbox:
+  enabled: true
+  net: true
+
+# =============================================================================
+# PUENTES MCP — Blender y Unreal Engine
+# =============================================================================
+# Estos servidores deben estar corriendo ANTES de arrancar tlamati:
+#
+#   Blender:  abre Blender, activa el addon "Blender MCP Server"
+#             (Edit > Preferences > Add-ons > buscar "mcp")
+#   Unreal:   usa launch_unreal_mcp.bat para abrir tu proyecto
+#
+mcp:
+  servers:
+    # Blender MCP — puerto 9876 (addon blender_mcp_addon.py)
+    - name: blender
+      url: "http://127.0.0.1:9876"
+
+    # Unreal Engine MCP — puerto 8000 (flags -ModelContextProtocolStartServer)
+    - name: unreal
+      url: "http://127.0.0.1:8000/mcp"
+
+# =============================================================================
+# Skills de apoyo (opcional pero recomendado)
+# =============================================================================
+# Si tienes los skills del repositorio tlamati en ~/.hermes/skills/,
+# tlamati los carga automaticamente. Para Fortnite te sirven:
+#
+#   blender-game-art-playbook     — modelado low-poly, retopo, FBX
+#   unreal-engine-playbook        — iluminacion, materiales, PCG, World Partition
+#   creative-apps-mcp-bridges     — trampas conocidas de los puentes MCP
+#
+skills:
+  extra_dirs:
+    - ~/.hermes/skills
