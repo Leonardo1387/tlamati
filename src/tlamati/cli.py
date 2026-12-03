@@ -1212,6 +1212,10 @@ def _run_doctor() -> int:
         print(f"  {marca} {p}" + ("" if p.is_file() else "  (no existe)"))
         if p.is_file() and cfg_path is None:
             cfg_path = p
+    if len(CONFIG_PATHS) > 1 and all(p.is_file() for p in CONFIG_PATHS[:2]):
+        print(f"  ⚠ existen ambas: GANA {CONFIG_PATHS[0]} (cwd) — "
+              f"{CONFIG_PATHS[1]} se ignora desde esta carpeta")
+        avisos += 1
     if cfg_path is None:
         print("  ⚠ ningún config: se usarán defaults. Crea "
               f"{CONFIG_PATHS[-1]} o usa install.py")

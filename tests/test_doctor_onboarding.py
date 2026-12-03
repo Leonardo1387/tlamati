@@ -103,6 +103,24 @@ class TestDoctor:
         )
         assert _run_doctor() == 1
 
+    def test_yaml_del_cwd_gana_y_avisa(
+        self, offline: dict[str, Any], capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Cliente #1 (03-dic): tlamati.yaml viejo en el cwd eclipsó el config
+        del home con key válida → 401. doctor debe delatar la sombra."""
+        home_cfg = Path.home() / ".config" / "tlamati"
+        home_cfg.mkdir(parents=True)
+        (home_cfg / "config.yaml").write_text(
+            f"provider:\n  api_key: sk-home\n  model: {cli.DEFAULT_MODEL}\n"
+        )
+        Path("tlamati.yaml").write_text(
+            f"provider:\n  api_key: sk-cwd\n  model: {cli.DEFAULT_MODEL}\n"
+        )
+        assert _run_doctor() == 0  # funciona, pero con aviso
+        out = capsys.readouterr().out
+        assert "GANA" in out and "se ignora" in out
+        assert "fuente: provider.api_key" in out
+
     def test_proveedor_caido_falla(
         self, offline: dict[str, Any], monkeypatch: pytest.MonkeyPatch
     ) -> None:

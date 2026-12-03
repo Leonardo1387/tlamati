@@ -262,6 +262,16 @@ def escribir_config(key: str, base_url: str, modelo: str, total: int, n: int) ->
 
 def prueba_humo(tl: str, total: int, n: int) -> bool:
     paso(n, total, "Prueba de fuego")
+    # Trampa del cwd (cliente #1, 03-dic): tlamati prefiere ./tlamati.yaml
+    # sobre ~/.config/tlamati/config.yaml. Si el instalador se corre desde un
+    # clone con un yaml viejo (key placeholder), la prueba usa ESA key y da
+    # 401 aunque el config de usuario esté perfecto. → probar en HOME y avisar.
+    cwd_yaml = Path("tlamati.yaml")
+    if cwd_yaml.is_file() and cwd_yaml.resolve() != CONFIG_FILE.resolve():
+        print(f"  ⚠ Hay un tlamati.yaml en la carpeta actual ({Path.cwd()}).")
+        print("    Tlamati lo prefiere sobre ~/.config/tlamati/config.yaml.")
+        print("    La prueba se hará desde tu HOME para usar el config nuevo;")
+        print("    si al trabajar en esta carpeta algo falla, revisa ese yaml.")
     print("  Le pediremos a Tlamati que responda 'OK' usando tu key (headless,")
     print("  sin interfaz — tarda ~15-60 s según el modelo).")
     continuar()
@@ -273,7 +283,8 @@ def prueba_humo(tl: str, total: int, n: int) -> bool:
     env = dict(os.environ)
     env["PATH"] = f"{LOCAL_BIN}{os.pathsep}{env.get('PATH', '')}"
     try:
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True,
+                           timeout=180, cwd=str(Path.home()))
     except subprocess.TimeoutExpired:
         print("  ⚠ La prueba tardó más de 3 minutos. Revisa tu conexión / modelo.")
         return False
