@@ -24,11 +24,29 @@ Requires Python 3.12+. Optional system deps: `bwrap` (bubblewrap sandbox) and
 
 ## Quickstart
 
+**Opción 1 — instalación guiada (recomendada).** La terminal te lleva paso a
+paso: instala, pega tu API key (se valida antes de guardar), prueba y listo:
+
 ```bash
+curl -fsSL https://raw.githubusercontent.com/Leonardo1387/tlamati/main/install.py -o install.py
+python3 install.py
+```
+
+**Opción 2 — manual:**
+
+```bash
+pip install "tlamati[tui] @ git+https://github.com/Leonardo1387/tlamati.git"
 export OPENROUTER_API_KEY=***
 tlamati                                # interactive TUI (with [tui] extra)
 tlamati -p "fix the failing test in tests/test_x.py"   # headless one-shot
 ```
+
+PowerShell (Windows nativo): usa WSL; si insistes, la env var es
+`$env:OPENROUTER_API_KEY="***"`.
+
+`install.py` solo usa la stdlib de Python (≥3.8 para correr el script; uv
+instala Python 3.12 para Tlamati si tu sistema no lo tiene). `--manual`
+imprime los comandos sin ejecutar nada; `--dry-run` simula el flujo guiado.
 
 Any OpenAI-compatible provider works, not just OpenRouter (DeepInfra, Together,
 Groq, Ollama, vLLM...):
