@@ -1,6 +1,6 @@
 [project]
 name = "tlamati"
-version = "2.1.0"
+version = "2.1.1"
 description = "Local-first, provider-agnostic agentic harness. The model is a plugin."
 readme = "README.md"
 # BSL 1.1 (source-available): ver archivo LICENSE. Sin classifier SPDX de OSI.

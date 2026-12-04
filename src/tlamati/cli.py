@@ -479,12 +479,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "cmd",
         nargs="?",
-        choices=["sessions", "audit", "model", "memory", "doctor"],
+        choices=["sessions", "audit", "model", "memory", "doctor", "update"],
         help=(
             "'sessions' = list stored sessions; 'audit' = read the audit ledger; "
             "'model' = wizard interactivo proveedor->modelo->config (no LLM, free); "
             "'memory status' = uso de MEMORY.md/USER.md + entradas frías (M8b, no LLM); "
-            "'doctor' = diagnóstico de instalación: config, API key, proveedor, deps"
+            "'doctor' = diagnóstico de instalación: config, API key, proveedor, deps; "
+            "'update' = actualizar tlamati desde el repo git vía uv (no LLM, free)"
         ),
     )
     p.add_argument(
@@ -1554,6 +1555,53 @@ def _run_memory_lint(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_update() -> int:
+    """Actualiza tlamati desde el repo git via uv (sin LLM, free)."""
+    import shutil as _shutil
+
+    uv = _shutil.which("uv")
+    if not uv:
+        print(
+            "tlamati: no se encontró 'uv' (necesario para actualizar).\n"
+            "  Instálalo:  curl -LsSf https://astral.sh/uv/install.sh | sh\n"
+            "  Luego corre: tlamati update",
+            file=sys.stderr,
+        )
+        return 3
+
+    from tlamati import __version__ as _v_antes
+
+    repo = "https://github.com/Leonardo1387/tlamati.git"
+    print(f"tlamati: versión actual → {_v_antes}")
+    print(f"tlamati: actualizando desde {repo} ...")
+    print()
+
+    import subprocess as _sp
+
+    r = _sp.run(
+        [uv, "tool", "install", "--upgrade", f"tlamati[tui] @ git+{repo}", "--python", "3.12"],
+        capture_output=True, text=True,
+    )
+
+    if r.returncode != 0:
+        print(f"tlamati: falló la actualización (código {r.returncode})", file=sys.stderr)
+        if r.stderr:
+            print(r.stderr.strip(), file=sys.stderr)
+        if r.stdout:
+            print(r.stdout.strip(), file=sys.stderr)
+        return 1
+
+    # Re-import para capturar la nueva versión (si el módulo cambió)
+    import importlib as _il
+
+    import tlamati as _tlamati
+    _il.reload(_tlamati)
+    _v_despues = _tlamati.__version__
+
+    print(f"tlamati: ✓ actualizado  {_v_antes} → {_v_despues}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.cmd == "audit":
@@ -1564,6 +1612,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run_model(args)
     if args.cmd == "doctor":
         return _run_doctor()
+    if args.cmd == "update":
+        return _run_update()
     if args.cmd == "memory":
         if args.cmd2 == "status":
             return _run_memory_status(args)
@@ -1578,7 +1628,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd is not None:
         print(
             f"tlamati: subcomando desconocido {args.cmd!r} "
-            "(existen: sessions, audit, model, memory, doctor)",
+            "(existen: sessions, audit, model, memory, doctor, update)",
             file=sys.stderr,
         )
         return 2
