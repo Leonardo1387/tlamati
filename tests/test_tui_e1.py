@@ -342,11 +342,12 @@ class TestTuiSkillsE3d:
             assert app.setup_error is None
             assert "hermes-auto" in app._system_prompt
 
-    async def test_sin_raices_prefijo_sin_bloque_skills(
+    async def test_sin_raices_prefijo_con_regla_destilado(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        """Sin flag y sin ~/.hermes/skills → prefijo sin # SKILLS (invariante
-        pre-E3d: la corrida no cambia cuando no hay nada que cargar)."""
+        """C7: sin skills aun asi el bloque # SKILLS va — con la regla de
+        destilado (es el contrato nuevo: libreria vacia = cuando mas se
+        necesita que el agente sepa escribir skills)."""
         monkeypatch.chdir(tmp_path)
         fake_home = tmp_path / "home"
         fake_home.mkdir()
@@ -354,7 +355,9 @@ class TestTuiSkillsE3d:
         app = TlamatiApp(workdir=tmp_path, session_db=str(tmp_path / "s.db"))
         async with app.run_test():
             assert app.setup_error is None
-            assert "# SKILLS" not in app._system_prompt
+            assert "# SKILLS" in app._system_prompt
+            assert "REGLA DE DESTILADO" in app._system_prompt
+            assert "skill_manage" in app._system_prompt
 
 
 class TestTuiFinishSession:

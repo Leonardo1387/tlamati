@@ -79,6 +79,11 @@ from tlamati.core.loop import LoopControl, LoopResult, QuasiAskDecision, QuasiSt
 from tlamati.core.messages import Message
 from tlamati.core.model_router import ModelRouter
 from tlamati.memory.meta import open_meta
+from tlamati.memory.skill_author import (
+    SKILL_DISTILL_RULE,
+    make_skill_authoring_tools,
+    user_skill_root,
+)
 from tlamati.memory.skills import SkillLibrary, default_skill_roots, make_skill_tools
 from tlamati.memory.store import MemoryStore, default_memory_dir, seed_if_empty
 from tlamati.memory.tools import make_memory_tools
@@ -612,9 +617,17 @@ class TlamatiApp(App[None]):
                     Path(os.path.expanduser(str(d))) for d in cfg_skills.get("extra_dirs") or []
                 ]
                 library = SkillLibrary(default_skill_roots(self.workdir, extra))
-                if library.catalog():
-                    self._system_prompt += "\n\n# SKILLS\n" + library.catalog_text()
+                # C7: espejo de headless — bloque # SKILLS + regla de destilado
+                # SIEMPRE (catálogo vacío incluido), tools de authoring apuntando
+                # a la librería de usuario. Estático por corrida: cache intacta.
+                self._system_prompt += "\n\n# SKILLS\n" + (
+                    library.catalog_text() if library.catalog()
+                    else "(librería vacía — aún)"
+                ) + SKILL_DISTILL_RULE
                 tool_list.extend(make_skill_tools(library))
+                tool_list.extend(
+                    make_skill_authoring_tools(library, user_skill_root(library.roots))
+                )
             except OSError:
                 pass
 

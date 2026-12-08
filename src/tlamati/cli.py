@@ -45,6 +45,11 @@ from tlamati.mcp.client import (
 )
 from tlamati.memory.dream import dream
 from tlamati.memory.meta import MemoryMeta, open_meta
+from tlamati.memory.skill_author import (
+    SKILL_DISTILL_RULE,
+    make_skill_authoring_tools,
+    user_skill_root,
+)
 from tlamati.memory.skills import SkillLibrary, default_skill_roots, make_skill_tools
 from tlamati.memory.store import MemoryStore, default_memory_dir, seed_if_empty
 from tlamati.memory.tools import make_memory_tools
@@ -835,11 +840,17 @@ async def _run_headless(args: argparse.Namespace) -> int:
             # El filtro es por workspace = ESTABLE por corrida (nunca por turno),
             # así el prefijo cacheable no varía entre turnos (regla research/03).
             ws_skills = routing.active.skills if routing.active else ()
-            if library.catalog():
-                system_prompt = (
-                    system_prompt + "\n\n# SKILLS\n" + library.catalog_text(only=ws_skills or None)
-                )
+            # C7: authoring SIEMPRE se ofrece (librería vacía = precisamente
+            # cuando más se necesita destilar). El bloque # SKILLS ahora existe
+            # aunque el catálogo esté vacío: la regla de destilado es lo que
+            # convierte "sesión cara" en skill — sin ella el ritual se perdía.
+            roots_now = library.roots
+            system_prompt += "\n\n# SKILLS\n" + (
+                library.catalog_text(only=ws_skills or None) if library.catalog()
+                else "(librería vacía — aún)"
+            ) + SKILL_DISTILL_RULE
             tool_list.extend(make_skill_tools(library))
+            tool_list.extend(make_skill_authoring_tools(library, user_skill_root(roots_now)))
         except OSError as e:
             print(f"[skills] aviso: {e} — corrida SIN skills", file=sys.stderr)
 
