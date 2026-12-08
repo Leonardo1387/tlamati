@@ -43,8 +43,8 @@ from tlamati.mcp.client import (
     load_mcp_servers,
     parse_mcp_config,
 )
-from tlamati.memory.dream import dream
 from tlamati.memory.meta import MemoryMeta, open_meta
+from tlamati.memory.session_close import close_session
 from tlamati.memory.skill_author import (
     SKILL_DISTILL_RULE,
     make_skill_authoring_tools,
@@ -741,6 +741,9 @@ async def _run_headless(args: argparse.Namespace) -> int:
 
     # C2: durable memory — prefix injection + tools (skipped with --no-memory).
     mem_store: MemoryStore | None = None
+    # C8: referencias del cableado de skills (para el cierre: dream + judge).
+    skill_library: SkillLibrary | None = None
+    skill_user_root: Path | None = None
     system_prompt = str(cfg.get("system_prompt") or DEFAULT_SYSTEM)
 
     # Sesión 25 (dogfooding #3): bloque ambiental — el modelo debe saber que
@@ -835,7 +838,10 @@ async def _run_headless(args: argparse.Namespace) -> int:
             for d in list(args.skills_dir) + list(cfg_skills.get("extra_dirs") or [])
         ]
         try:
-            library = SkillLibrary(default_skill_roots(Path.cwd(), extra_dirs))
+            roots_now = default_skill_roots(Path.cwd(), extra_dirs)
+            library = SkillLibrary(roots_now)
+            user_root_now = user_skill_root(roots_now)
+            skill_library, skill_user_root = library, user_root_now
             # C6: el workspace activo puede cablear skills just-in-time (capa 2).
             # El filtro es por workspace = ESTABLE por corrida (nunca por turno),
             # así el prefijo cacheable no varía entre turnos (regla research/03).
@@ -844,13 +850,17 @@ async def _run_headless(args: argparse.Namespace) -> int:
             # cuando más se necesita destilar). El bloque # SKILLS ahora existe
             # aunque el catálogo esté vacío: la regla de destilado es lo que
             # convierte "sesión cara" en skill — sin ella el ritual se perdía.
-            roots_now = library.roots
             system_prompt += "\n\n# SKILLS\n" + (
                 library.catalog_text(only=ws_skills or None) if library.catalog()
                 else "(librería vacía — aún)"
             ) + SKILL_DISTILL_RULE
             tool_list.extend(make_skill_tools(library))
-            tool_list.extend(make_skill_authoring_tools(library, user_skill_root(roots_now)))
+            tool_list.extend(
+                make_skill_authoring_tools(
+                    library, user_root_now,
+                    {"session_id": session_id, "cwd": str(Path.cwd())},
+                )
+            )
         except OSError as e:
             print(f"[skills] aviso: {e} — corrida SIN skills", file=sys.stderr)
 
@@ -1055,29 +1065,38 @@ async def _run_headless(args: argparse.Namespace) -> int:
         if summary:
             print(f"[resumen de cierre]\n{summary}", file=sys.stderr)
 
-    # C2 auto-dream: consolidation AFTER the run, never in the hot turn
-    # (CC donor). Uses the cheap summarizer chain; opt-in with --dream.
-    if args.dream and mem_store is not None:
-        dream_summarizer = summarizer
-        if dream_summarizer is None:
-            cfg_compact = cfg.get("compaction") or {}
-            chain = args.compact_model or cfg_compact.get("model") or DEFAULT_COMPACT_MODEL
-            dream_summarizer = ModelSummarizer(
-                [
-                    OpenAICompat(
-                        model=m.strip(),
-                        base_url=base_url,
-                        api_key=api_key,
-                        max_tokens=int(
-                            (cfg.get("provider") or {}).get("max_output_tokens") or 8192
-                        ),
-                    )
-                    for m in str(chain).split(",")
-                    if m.strip()
-                ]
-            )
-        report = await dream(mem_store, dream_summarizer, run_messages)
-        print(report.human(), file=sys.stderr)
+    # C2/C8 auto-dream + skill judge: TODO despues del loop, nunca en el turno
+    # caliente (CC donor). Judge corre siempre que la sesion toco skills (es el
+    # gate de calidad del pipeline de datos); dream sigue opt-in con --dream.
+    close_summarizer = summarizer
+    if close_summarizer is None:
+        cfg_compact = cfg.get("compaction") or {}
+        chain = args.compact_model or cfg_compact.get("model") or DEFAULT_COMPACT_MODEL
+        close_summarizer = ModelSummarizer(
+            [
+                OpenAICompat(
+                    model=m.strip(),
+                    base_url=base_url,
+                    api_key=api_key,
+                    max_tokens=int(
+                        (cfg.get("provider") or {}).get("max_output_tokens") or 8192
+                    ),
+                )
+                for m in str(chain).split(",")
+                if m.strip()
+            ]
+        )
+    close_report = await close_session(
+        library=skill_library,
+        user_root=skill_user_root,
+        mem_store=mem_store,
+        summarizer=close_summarizer,
+        messages=run_messages,
+        session_id=session_id or "headless",
+        run_dream=bool(args.dream),
+    )
+    for line in close_report.human().splitlines():
+        print(line, file=sys.stderr)
 
     if store is not None and session_id is not None:
         store.record_usage(session_id, result.turns, result.usage)

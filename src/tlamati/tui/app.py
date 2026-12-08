@@ -381,6 +381,7 @@ class TlamatiApp(App[None]):
         # (copiar selección del transcript) consuman ctrl+c primero vía
         # SkipAction; el binding solo dispara cuando NO hay selección.
         Binding("ctrl+c", "interrupt", "Detener / copiar"),
+        Binding("ctrl+q", "quit_session", "Salir", priority=True),
     ]
 
     def __init__(
@@ -453,6 +454,12 @@ class TlamatiApp(App[None]):
         # continuar ("continúa") o pedir un resumen ("resumen").
         self._awaiting_wall_choice = False
         self.setup_error: str | None = None
+        # C8: cierres de sesion (dream + judge). Referencias al cableado de
+        # memoria/skills, resueltas en _setup_run; _closed evita doble paso.
+        self._skill_library: SkillLibrary | None = None
+        self._skill_user_root: Path | None = None
+        self._mem_store_ref: MemoryStore | None = None
+        self._closed = False
 
     # ------------------------------------------------------------------ UI
 
@@ -470,6 +477,41 @@ class TlamatiApp(App[None]):
         yield Static("ctx: —", id="ctxbar")
         yield TextArea(id="prompt")
         yield Footer()
+
+    def action_quit_session(self) -> None:
+        """ctrl+q: destello de cierre ANTES de morir. El pipeline dream+judge
+        es async (una llamada barata por pasada); on_unmount NO puede awaitar,
+        asi que aqui se dispara como worker y la app sale cuando termina.
+        _closed = idempotente (fallback en run_tui_async no repite el gasto).
+        Ctrl+C forzado / crash = on_unmount cierra la DB sin pipeline: la
+        corrida ya esta persistida, solo se pierde el destilado de cierre."""
+        if self._closed:
+            self.exit()
+            return
+        self._closed = True
+        self.run_worker(self._close_pipeline(), exclusive=True)
+
+    async def _close_pipeline(self) -> None:
+        from tlamati.memory.session_close import close_session
+
+        summarizer = self.compactor.summarizer if self.compactor else None
+        if summarizer is None or not self._history:
+            self.exit()
+            return
+        try:
+            report = await close_session(
+                library=self._skill_library,
+                user_root=self._skill_user_root,
+                mem_store=self._mem_store_ref,
+                summarizer=summarizer,
+                messages=self._history,
+                session_id=self.session_id or "tui",
+                run_dream=True,
+            )
+            for line in report.human().splitlines():
+                self._note(line, cls="note-line")
+        finally:
+            self.exit()
 
     def on_unmount(self) -> None:
         """Cierre honesto de la sesión al salir de la TUI (ctrl+q / exit)."""
@@ -599,6 +641,7 @@ class TlamatiApp(App[None]):
                     *_probe.load("user").entries,
                 ]
                 mem_store = MemoryStore(_mem_dir, meta=open_meta(_mem_dir, _live))
+                self._mem_store_ref = mem_store
                 mem_block = mem_store.render_for_prompt()
                 if mem_block:
                     self._system_prompt += (
@@ -617,6 +660,8 @@ class TlamatiApp(App[None]):
                     Path(os.path.expanduser(str(d))) for d in cfg_skills.get("extra_dirs") or []
                 ]
                 library = SkillLibrary(default_skill_roots(self.workdir, extra))
+                self._skill_library = library
+                self._skill_user_root = user_skill_root(library.roots)
                 # C7: espejo de headless — bloque # SKILLS + regla de destilado
                 # SIEMPRE (catálogo vacío incluido), tools de authoring apuntando
                 # a la librería de usuario. Estático por corrida: cache intacta.
@@ -626,7 +671,10 @@ class TlamatiApp(App[None]):
                 ) + SKILL_DISTILL_RULE
                 tool_list.extend(make_skill_tools(library))
                 tool_list.extend(
-                    make_skill_authoring_tools(library, user_skill_root(library.roots))
+                    make_skill_authoring_tools(
+                        library, self._skill_user_root,
+                        {"session_id": self.session_id, "cwd": str(self.workdir)},
+                    )
                 )
             except OSError:
                 pass
@@ -1282,6 +1330,27 @@ async def run_tui_async(
     try:
         await app.run_async()
     finally:
+        # C8 fallback: si la app salio por una via que NO disparo el pipeline
+        # (crash, exit() programatico), el destilado de cierre igual corre una
+        # vez — _closed lo hace idempotente con el worker de ctrl+q. Fakes y
+        # apps sin el contrato C8 (attributo ausente) se saltan el paso.
+        if getattr(app, "_closed", None) is False:
+            app._closed = True
+            from tlamati.memory.session_close import close_session
+
+            summarizer = app.compactor.summarizer if app.compactor else None
+            if summarizer is not None and app._history:
+                # cierre degradado honesto: la DB ya esta persistida
+                with contextlib.suppress(Exception):
+                    await close_session(
+                        library=app._skill_library,
+                        user_root=app._skill_user_root,
+                        mem_store=app._mem_store_ref,
+                        summarizer=summarizer,
+                        messages=app._history,
+                        session_id=app.session_id or "tui",
+                        run_dream=True,
+                    )
         # D3: cierre limpio al salir de la TUI (terminate→wait→kill stdio;
         # DELETE de sesión HTTP). Nunca cuelga la salida.
         if mcp_clients:

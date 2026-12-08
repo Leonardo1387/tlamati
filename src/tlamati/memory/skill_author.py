@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -78,13 +79,26 @@ def user_skill_root(roots: list[Path]) -> Path:
     return Path.home() / ".local" / "share" / "tlamati" / "skills"
 
 
-def _render(name: str, description: str, category: str, body: str) -> str:
+def _render(
+    name: str,
+    description: str,
+    category: str,
+    body: str,
+    provenance: dict[str, Any] | None = None,
+    status: str = "",
+    fm_extra: dict[str, Any] | None = None,
+) -> str:
     """SKILL.md with hermes-compatible frontmatter (name + description;
     extra keys are preserved by the loader, we emit only the two canonical)."""
-    fm = yaml.safe_dump(
-        {"name": name, "description": description}, sort_keys=False, width=10_000
-    ).strip()
-    head = f"---\n{fm}\n---\n\n"
+    fm: dict[str, Any] = {"name": name, "description": description}
+    if fm_extra:
+        for k, v in fm_extra.items():
+            fm.setdefault(k, v)
+    if status:
+        fm["status"] = status
+    if provenance:
+        fm["provenance"] = provenance
+    head = f"---\n{yaml.safe_dump(fm, sort_keys=False, width=10_000).strip()}\n---\n\n"
     body = body.strip("\n")
     return head + (body + "\n" if body else "")
 
@@ -124,9 +138,54 @@ def _guard_rel(rel_path: str) -> str | None:
     return None
 
 
-def make_skill_authoring_tools(library: SkillLibrary, user_root: Path) -> list[Tool]:
+def _stamp_touched(skill_md: Path, session_id: str) -> None:
+    """Append session_id to provenance.touched_by, frontmatter only.
+
+    Best-effort by design: the body was already written+validated; losing the
+    stamp must never turn a successful patch into a failed write. On any
+    frontmatter trouble the file is left exactly as the patch wrote it."""
+    try:
+        text = skill_md.read_text(encoding="utf-8")
+        m = re.match(r"^---\s*\n(.*?)\n---\s*\n?", text, re.DOTALL)
+        if m is None:
+            return
+        fm = yaml.safe_load(m.group(1))
+        if not isinstance(fm, dict):
+            return
+        _raw = fm.get("provenance")
+        prov = dict(_raw) if isinstance(_raw, dict) else {}
+        tb = list(prov.get("touched_by") or [])
+        if not tb:
+            base = str(prov.get("source_session") or "")
+            if base and base != session_id:
+                tb = [base]
+        if session_id not in tb:
+            tb = [*tb, session_id][-5:]
+        prov["touched_by"] = tb
+        prov.setdefault("source_session", session_id)
+        fm["provenance"] = prov
+        new_fm = yaml.safe_dump(fm, sort_keys=False, width=10_000).strip()
+        skill_md.write_text(
+            f"---\n{new_fm}\n---\n" + text[m.end():], encoding="utf-8"
+        )
+    except (OSError, yaml.YAMLError):
+        return
+
+
+def make_skill_authoring_tools(
+    library: SkillLibrary, user_root: Path, ctx: dict[str, Any] | None = None
+) -> list[Tool]:
     """Write tools bound to a loaded SkillLibrary (for collision checks and
-    post-write rescan) and the resolved user root (single write target)."""
+    post-write rescan) and the resolved user root (single write target).
+
+    ``ctx`` (C7+): {"session_id", "cwd"} from the caller — stamps every
+    create/patch with provenance so the skill links to its session trace in
+    sessions.db / audit.db (the "ships with the audit trail" claim, made
+    true). Patch preserves existing provenance and appends the touching
+    session under ``touched_by`` (max 5, oldest dropped)."""
+    ctx = dict(ctx or {})
+    session_id = str(ctx.get("session_id") or "")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
 
     async def skill_manage_run(args: dict[str, Any]) -> str:
         action = str(args.get("action", "")).strip()
@@ -160,7 +219,16 @@ def make_skill_authoring_tools(library: SkillLibrary, user_root: Path) -> list[T
                 return "ERROR: create requiere description (qué hace y cuándo usarla)"
             if not body.strip():
                 return "ERROR: create requiere content (el cuerpo markdown de la skill)"
-            text = _render(name, desc, category, body)
+            prov = {
+                "source_session": session_id,
+                "created_by": "session-distill",
+                "cwd": str(ctx.get("cwd") or ""),
+                "created_at": stamp,
+            }
+            text = _render(
+                name, desc, category, body,
+                provenance={k: v for k, v in prov.items() if v},
+            )
             d.mkdir(parents=True, exist_ok=False)
             tmp = d / "SKILL.md"
             try:
@@ -199,7 +267,21 @@ def make_skill_authoring_tools(library: SkillLibrary, user_root: Path) -> list[T
             desc = desc or (cur.description if cur else "")
             if not desc:
                 return "ERROR: no hay description (ni argumento ni frontmatter válido)"
-            text = _render(name, desc, category, body)
+            prov = dict(cur.provenance) if cur and cur.provenance else {}
+            if session_id:
+                tb = list(prov.get("touched_by") or [])
+                if not tb and prov.get("source_session") and prov["source_session"] != session_id:
+                    tb = [prov["source_session"]]
+                if session_id not in tb:
+                    tb = [*tb, session_id][-5:]
+                prov["touched_by"] = tb
+                prov.setdefault("source_session", session_id)
+                prov.setdefault("created_at", stamp)
+            text = _render(
+                name, desc, category, body, provenance=prov or None,
+                status=(cur.status if cur else ""),
+                fm_extra=(cur.fm_extra if cur and cur.fm_extra else None),
+            )
             try:
                 sk_md.write_text(text, encoding="utf-8")
             except OSError as e:
@@ -234,6 +316,8 @@ def make_skill_authoring_tools(library: SkillLibrary, user_root: Path) -> list[T
             sk_md.write_text(text, encoding="utf-8")
             if (perr := _check_parse(sk_md, name)) is not None:
                 return f"{perr} (aviso: el frontmatter quedó roto tras el patch)"
+            if session_id:
+                _stamp_touched(sk_md, session_id)
             library.rescan()
             modo = "todos" if args.get("replace_all") else "1"
             return f"OK: skill {name!r} parcheada ({modo} reemplazo) en {sk_md}"

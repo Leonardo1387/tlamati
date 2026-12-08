@@ -24,7 +24,7 @@ from __future__ import annotations
 import difflib
 import re
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,9 @@ class Skill:
     description: str
     path: Path  # SKILL.md
     category: str = ""
+    status: str = ""  # frontmatter status (C8 judge: "" | candidate | retired)
+    provenance: dict[str, Any] = field(default_factory=dict)  # extra keys, preserved
+    fm_extra: dict[str, Any] = field(default_factory=dict)
 
     @property
     def dir(self) -> Path:
@@ -80,7 +83,16 @@ def parse_skill(skill_md: Path, category: str = "") -> Skill | None:
     desc = str(fm.get("description", "")).strip()
     if not name or not desc:
         return None
-    return Skill(name=name, description=desc, path=skill_md, category=category)
+    prov = fm.get("provenance")
+    return Skill(
+        name=name,
+        description=desc,
+        path=skill_md,
+        category=category,
+        status=str(fm.get("status", "")).strip(),
+        provenance=prov if isinstance(prov, dict) else {},
+        fm_extra={k: v for k, v in fm.items() if k not in ("name", "description", "status")},
+    )
 
 
 class SkillLibrary:
@@ -172,7 +184,8 @@ class SkillLibrary:
             if allowed is not None and s.name.lower() not in allowed:
                 continue
             prefix = f"{s.category}/" if s.category else ""
-            lines.append(f"- {prefix}{s.name}: {s.description}")
+            mark = " (candidate)" if s.status == "candidate" else ""
+            lines.append(f"- {prefix}{s.name}: {s.description}{mark}")
         return "\n".join(lines)
 
 
