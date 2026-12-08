@@ -513,3 +513,82 @@ Nivel vigente: `/Game/ProyectoUE_S10/Lvl_Casa_S10` (67 external actors en
 `create_level_instance` es Level Instances): la vía es `AssetTools.duplicate` de un `.umap` +
 `save_assets([])` + `load_level`, y luego borrar los actores heredados. OJO: al duplicar, los
 external actors NO se copian → el nivel nuevo nace sin PlayerStart (T28).
+
+
+## 29. Reglas del servidor MCP de Unreal destiladas del doc oficial del fundador (08-dic-2026)
+
+Fuente: `Guía básica de uso MCP para unreal.txt` (Desktop). Todo lo de esta sección es **[DOC]**
+salvo donde se marque [MEDIDO] en secciones anteriores. Reglas de CÓDIGO/arquitectura UE del mismo
+doc (C++ vs BP, Tick, toolsets Python) viven en
+`examples/skills/unreal-engine-playbook/references/code-architecture-rules.md`, no aquí.
+
+**Corrección al doc**: escribe `describe_toolsets` y `describe_tools`; lo [MEDIDO] aquí (§4, §7)
+es **`describe_toolset` (singular)** como única herramienta de descripción — el flujo verificado
+es `list_toolsets → describe_toolset(toolset_name=...) → call_tool("Toolset.Tool", ...)`.
+
+### 29.1 Descubrimiento y presupuesto de contexto [DOC]
+- No cargar esquemas completos por adelantado. Toolsets como Materiales (~26,000 defs) o
+  Niagara (~250,000) **truncan silenciosamente** la ventana si se describen enteros → fallos por
+  prueba-y-error y gasto de tokens. Pedir el esquema solo de las tools exactas a usar.
+- Coherente con lo ya [MEDIDO] §11: `list_toolsets` NO es autoritativo (devolvió 26 y 60 toolsets
+  en sesiones distintas); la fuente de verdad es `describe_toolset`.
+
+### 29.2 Ejecución estrictamente secuencial [DOC]
+- El servidor ejecuta sobre el **game thread del editor de forma síncrona**: NUNCA llamadas
+  MCP simultáneas ni superpuestas. (Nuestro cliente `src/tlamati/mcp/` ya hace awaited-sequence;
+  no paralelizar por cuenta propia.)
+- **Un agente por editor.** Varios editores abiertos → cada uno con
+  `-ModelContextProtocolPort=<puerto>` distinto y su propia conexión.
+- Antes de mutar, comprobar qué instancia está conectada: `_meta["com.epicgames.unrealengine/instance"]`
+  en la respuesta de `initialize` (ID, PID, versión, rama, changelist, rutas de proyecto/motor).
+
+### 29.3 Timeouts y fragmentación [DOC, encaja con MEDIDO]
+- Los clientes suelen cortar a ~120 s [ya observado del lado arnés: §2 T3, T29]. Fragmentar
+  compilaciones Live Coding, escaneos masivos de assets y scripts largos en llamadas cortas.
+  Nota: `DEFAULT_CALL_TIMEOUT_S=60` en el cliente tlamati — subible por servidor con `timeout_s:`.
+- Operación inevitablemente larga: enviar `progressToken` en `_meta` para recibir
+  `notifications/progress` y evitar corte por inactividad; abortar con `notifications/cancelled`.
+
+### 29.4 Dialogo operativo y verificación [DOC]
+- Referenciar SIEMPRE nombres/rutas exactos de assets, Blueprints y actores
+  (`BP_ThirdPersonCharacter`, `PlayerStart`); nunca descripciones ambiguas.
+- Una sola acción lógica por turno. Inspeccionar y confirmar el plan ANTES de mutar.
+- **Read-back verification**: tras toda modificación, leer el estado resultante para confirmar.
+  Si una edición falla, inspeccionar el estado de *rollback* (completo o parcial) y qué cambios
+  sobrevivieron antes de reintentar. (Ya [MEDIDO] en §12 y reglas de `set_properties`: assertear
+  el `True`, nunca confiar en ausencia de error.)
+
+### 29.5 Permisos e imports [DOC]
+- Feature branch (Git/Perforce) + guardar el nivel antes de la sesión; respetar lock de P4 en mapas.
+- **Aprobación humana explícita** antes de cualquier tool con `delete`/`remove` en el nombre,
+  borrados o sobrescrituras masivas. (Complementa `AssetTools.delete` [MEDIDO] §11 T18.)
+- Herramientas `ImportFile` (Sound Waves, Textures, Static/Skeletal Meshes, Data/Curve/String
+  Tables): `bReplaceExisting` y `bSave` vienen **false por defecto**. No activar
+  `bReplaceExisting=true` sin instrucción explícita; `bSave=true` dispara los validadores de
+  guardado del proyecto.
+
+### 29.6 Red del servidor integrado [DOC]
+- Escucha solo en `127.0.0.1` y **no tiene autenticación** (valida únicamente header `Origin`).
+  Nunca exponerlo fuera de la máquina local ni añadir orígenes a *Additional Allowed Origins*
+  sin necesidad.
+
+### 29.7 Fronteras: lo que el servidor integrado (5.8/5.9) NO puede [DOC]
+No simular ni alucinar estas capacidades; si la tarea las exige, declararlo y proponer script
+Python de editor o extensión `ToolsetDefinition`:
+- **Sin entrada en PIE**: se puede iniciar/detener PIE, capturar viewport y leer logs, pero NO
+  inyectar teclado/ratón/gamepad. (Encaja con StartPIE [MEDIDO] §4/§11.)
+- Sin reportes automáticos de playtest (aprobado/reprobado con evidencia) ni linting de grafos BP.
+- Sin auditoría espacial de diseño (escala de nivel, huecos, dead-ends, inalcanzables).
+- Behavior Trees, StateTree y Niagara: priorizar LECTURA y validación; creación desde cero limitada.
+- Sin MCP *Prompts* ni historial entre sesiones; en builds cooked solo corren tools
+  `AIRuntimeCallable`. (Ojo: SÍ expone *resources* — `list_resources`/`read_resource` observados
+  en sesión 08-dic [MEDIDO], contradicción parcial del "sin soporte de Prompts".)
+
+### 29.8 Depuración del puente [DOC]
+- Fallos de conexión/puerto/ejecución: inspeccionar categorías `LogModelContextProtocol` y
+  `LogToolsetRegistry` en Output Log; si falta detalle, consola: `Log LogModelContextProtocol Verbose`.
+- Tool recién añadida no aparece: `ModelContextProtocol.RefreshTools` + reconectar.
+- Depurar imágenes/audio devueltos por tools: activar *Dump Media To Disk* →
+  `Saved/ModelContextProtocol/`.
+- Probar schemas sin agente: MCP Inspector — `npx @modelcontextprotocol/inspector` sobre
+  Streamable HTTP en `http://127.0.0.1:8000/mcp`.

@@ -43,8 +43,12 @@ mcp:
       command: ["uvx", "mcp-for-blender"]
 
     # Unreal Engine MCP — puerto 8000 (flags -ModelContextProtocolStartServer)
+    # timeout_s: el editor ejecuta sobre el game thread y operaciones como Live Coding,
+    # escaneos de assets o execute_tool_script superan el default de 60 s (ver skill
+    # creative-apps-mcp-bridges §29.3). Aun así: fragmentar tareas largas en llamadas cortas.
     - name: unreal
       url: "http://127.0.0.1:8000/mcp"
+      timeout_s: 120
 
 # =============================================================================
 # Skills de apoyo (opcional pero recomendado)
