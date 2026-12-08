@@ -18,7 +18,7 @@ planos→DXF→FBX ya documentado en puente-apps-creativas/docs/).
 
 ## Corpus destilable (YA EN DISCO, 27-nov-2026)
 Los 7 links de Blender del fundador ya están como texto limpio en
-`/home/leoncio13_/code/puente-apps-creativas/curriculum/raw/*.txt`. No hace falta web_fetch.
+`~/code/puente-apps-creativas/curriculum/raw/*.txt`. No hace falta web_fetch.
 
 ## Mapa de temas
 | Tema | Reference | Corpus en `raw/` (KB) | Estado |

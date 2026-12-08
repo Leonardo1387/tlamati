@@ -24,7 +24,7 @@ con hechos verificados aquí **[MEDIDO]**, y cuando el proyecto toca el tema se 
 
 ## Corpus destilable (YA EN DISCO, actualizado 28-nov-2026)
 **No hace falta web_fetch.** El corpus completo ya está como texto limpio en:
-`/home/leoncio13_/code/puente-apps-creativas/curriculum/raw/*.txt`
+`~/code/puente-apps-creativas/curriculum/raw/*.txt`
 (**37 archivos, 718 KB, ~185K tokens**). Índice y cómo re-traerlo: `curriculum/LEEME.md`.
 Para destilar: `grep`/`read_file` sobre `raw/`, NUNCA re-bajar la página (el HTML crudo
 cuesta 12× más; medido 111 KB → 9.0 KB).

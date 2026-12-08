@@ -259,7 +259,7 @@ async def test_read_text_sin_tesseract_error_con_instruccion(tmp_path: Path) -> 
 # Pares REALES de p2_capturas (repo puente, rutas absolutas — regla 7 de P3:
 # nunca /tmp). Si el repo puente no existe en esta máquina, skip honesto.
 
-_P2CAP = Path("/home/leoncio13_/code/puente-apps-creativas/evidencia/fotometria/p2_capturas")
+_P2CAP = Path.home() / "code/puente-apps-creativas/evidencia/fotometria/p2_capturas"
 _p2_disponible = (_P2CAP / "vig0_2.png").is_file()
 p2_required = pytest.mark.skipif(
     not _p2_disponible, reason="capturas P2 del repo puente no disponibles")
