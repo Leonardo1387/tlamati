@@ -289,7 +289,9 @@ class TestLoopCompaction:
             # INTENCIÓN del test sigue: M2 no basta → exceeded → resumen).
             # 20-nov: description de terminal declara sh/POSIX + red (+~90 tok).
             # v2 (26-nov): web_fetch añade ~130 tok al prefijo → budget ajustado.
-            budget=Budget(1500),
+            # P3 (7-dic): analyze_lighting+read_text añaden ~440 tok → +450.
+            # P5 (7-dic): diff_lighting añade ~220 tok → +230.
+            budget=Budget(2180),
             max_turns=20,
             on_event=lambda k, d: events.append((k, d)),
             compactor=Compactor(

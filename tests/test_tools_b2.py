@@ -27,6 +27,9 @@ class TestToolsetShape:
             "search_files",
             "terminal",
             "web_fetch",  # v2: se añade al final — prefijo cacheable intacto
+            "analyze_lighting",  # P3: fotometría al final
+            "read_text",
+            "diff_lighting",  # P5: tercera de fotometría, SIEMPRE al final
         ]
 
     def test_only_terminal_sandboxable(self, reg: Registry) -> None:
@@ -39,6 +42,12 @@ class TestToolsetShape:
             "search_files": False,
             "terminal": True,
             "web_fetch": False,  # v2: la red sale del arnés, no de la jaula
+            # P3: analyze_lighting solo lectura (OK enjaulable); read_text
+            # ejecuta el binario de sistema tesseract + temporal → fuera de jaula.
+            "analyze_lighting": True,
+            "read_text": False,
+            # P5: diff_lighting solo lectura (numpy/Pillow internos) → enjaulable.
+            "diff_lighting": True,
         }
 
 

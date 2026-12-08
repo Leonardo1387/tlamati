@@ -12,6 +12,8 @@ dependencies = [
     "tiktoken>=0.7",
     "pyyaml>=6.0",
     "jsonschema>=4.26.0",
+    "pillow>=10",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
