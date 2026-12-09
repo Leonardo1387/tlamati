@@ -59,6 +59,11 @@ class FakeUEServer:
         self.sse = sse
         self.require_sid = require_sid
         self.fail_first_with_400 = fail_first_with_400  # renegocio de sid
+        # P0-b (dogfood ryders 29-nov, sesión 23bd4241): el servidor Unreal
+        # reiniciado responde 404 "Unknown session id …; client should
+        # reinitialize" — firma distinta del 400/-32600 y antes NO disparaba
+        # el renegocio.
+        self.fail_first_with_404 = False
         self.dead = dead
         self.slow = slow
         self.tools = UE_TOOLS if tools is None else tools
@@ -131,6 +136,22 @@ class FakeUEServer:
                         "error": {"code": -32600, "message": "Session expired"},
                     },
                     status=400,
+                )
+            if self.fail_first_with_404 and sid == "sid-muerto":
+                self.fail_first_with_404 = False  # solo la primera: luego vive
+                return self._respond(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": msg.get("id"),
+                        "error": {
+                            "code": -32001,
+                            "message": (
+                                "Unknown session id '462321cd' for 'tools/call'; "
+                                "client should reinitialize"
+                            ),
+                        },
+                    },
+                    status=404,
                 )
             if method == "initialize":
                 return self._respond(
@@ -228,6 +249,26 @@ class TestSessionRenegotiation:
         out = await c.call_tool("list_toolsets", {})
         assert out == "OK-RESPUESTA"  # renegoció y reintentó con éxito
         assert c._sid == "sid-fake-123"
+
+    async def test_404_unknown_session_renegotiated(self) -> None:
+        """P0-b: firma 404 'Unknown session id' (medida en el dogfood ryders,
+        sesión 23bd4241) → renegocio automático, igual que el 400/-32600."""
+        s = FakeUEServer()
+        c = _client(s)
+        await c.connect()
+        c._sid = "sid-muerto"
+        s.fail_first_with_404 = True
+        out = await c.call_tool("list_toolsets", {})
+        assert out == "OK-RESPUESTA"  # renegoció tras el 404 y reintentó
+        assert c._sid == "sid-fake-123"
+
+    async def test_is_session_error_covers_both_signatures(self) -> None:
+        from tlamati.mcp.client import MCPError
+
+        assert MCPHTTPClient._is_session_error(MCPError("tools/call → HTTP 400"))
+        assert MCPHTTPClient._is_session_error(MCPError("error: -32600"))
+        assert MCPHTTPClient._is_session_error(MCPError("tools/call → HTTP 404 (Unknown session id 'x')"))
+        assert not MCPHTTPClient._is_session_error(MCPError("tools/call → HTTP 500"))
 
     async def test_renegotiation_failure_is_honest_error(self) -> None:
         s = FakeUEServer(dead=False)
@@ -391,6 +432,44 @@ class TestToolWrapping:
             assert t.produces_untrusted is True
         out = await tools[2].run({})
         assert out == "OK-RESPUESTA"
+
+    async def test_call_tool_description_carries_literal_signatures(self) -> None:
+        """P0-d (auditoría ryders 08-dic): la regla s27 en prosa no bastó — se
+        re-pagaron trampas de firma (tool_name cualificado, actor sin wrapper
+        {"refPath": ...}). La description ahora lleva ejemplos LITERALES
+        medidos, porque los schemas viajan siempre (el prefijo se compacta)."""
+        from tlamati.mcp.client import make_mcp_tools
+
+        s = FakeUEServer()
+        c = _client(s)
+        await c.connect()
+        tools = {t.name: t for t in make_mcp_tools(c)}
+        d = tools["mcp_unreal_call_tool"].description
+        assert "editor_toolset.toolsets.scene.SceneTools" in d  # cualificado literal
+        assert "get_current_level" in d  # tool_name corto literal
+        assert '{"actor": {"refPath":' in d  # wrapper de objeto literal
+        d2 = tools["mcp_unreal_describe_toolset"].description
+        assert "CUALIFICADO" in d2
+        d3 = tools["mcp_unreal_list_toolsets"].description
+        assert "PRIMERO" in d3
+
+    def test_config_overrides_mcp_tools_to_auto(self) -> None:
+        """P0-c: el override permissions.tools relaja ASK→AUTO vía config
+        (la Policy NUNCA relaja por sí sola; el override del dueño sí puede,
+        es la puerta diseñada en NIVEL 1 de la escalera)."""
+        from tlamati.policy.config import Policy, PolicyConfig
+
+        cfg = PolicyConfig.from_dict(
+            {"tools": {"mcp_unreal_call_tool": "auto"}}
+        )
+        pol = Policy(cfg)
+        eff = pol.resolve("mcp_unreal_call_tool", {}, Permission.ASK)
+        assert eff is Permission.AUTO
+        # trifecta intacta: tras contenido untrusted, egress sigue escalando
+        # (mcp_* no es egress tool por default, pero ASK declarado sin
+        # override sigue ASK):
+        eff2 = Policy().resolve("mcp_unreal_call_tool", {}, Permission.ASK)
+        assert eff2 is Permission.ASK
 
 
 # ---- 12. fail-soft en load_mcp_servers ----------------------------------------

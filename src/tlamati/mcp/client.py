@@ -385,12 +385,40 @@ def make_mcp_tools(client: MCPTransport) -> list[Tool]:
         # cualificado) o meter tool_name="describe_toolset" dentro de call_tool.
         # La regla vive en la description de las tools del servidor porque el
         # system prompt se compacta pero los schemas viajan SIEMPRE.
-        if remote_name in ("call_tool", "describe_toolset", "list_toolsets"):
+        # P0-d (auditoría dogfood ryders 08-dic): la regla s27 en prosa NO
+        # bastó — se re-pagaron las mismas trampas (b06e6637 08-dic: omitió el
+        # wrapper {"actor": ...}; ad18ffe9: actor como string plano; 6 sesiones:
+        # tool_name cualificado → "Tool not found"). Donor: los ejemplos
+        # literales de firma funcionan mejor que las advertencias abstractas.
+        if remote_name == "call_tool":
             description += (
-                "\n\nREGLA: usa nombres EXACTOS tal como los devolvió "
-                "list_toolsets/describe_toolset (nombres cualificados completos, "
-                "nunca los acortes ni adivines; no metas meta-tools como "
-                "tool_name dentro de call_tool)."
+                "\n\nREGLA (firmas medidas contra Unreal 5.8 vivo):\n"
+                "- toolset_name = nombre CUALIFICADO COMPLETO, copiado literal de "
+                "list_toolsets/describe_toolset (ej. "
+                '"editor_toolset.toolsets.scene.SceneTools", NUNCA "SceneTools").\n'
+                "- tool_name = nombre CORTO de la tool dentro del toolset (ej. "
+                '"get_current_level", "find_actors", "get_actor_transform"). NUNCA '
+                "cualificado, NUNCA una meta-tool (describe_toolset/list_toolsets "
+                "son tools aparte).\n"
+                "- arguments = objeto JSON que respeta el schema de la tool; los "
+                "params de tipo objeto van envueltos: "
+                '{"actor": {"refPath": "/Game/Nivel.Level:PersistentLevel.Actor_1"}} '
+                "(un refPath como string plano FALLA).\n"
+                "- Ejemplo completo válido: "
+                '{"toolset_name": "editor_toolset.toolsets.scene.SceneTools", '
+                '"tool_name": "get_current_level", "arguments": {}}'
+            )
+        elif remote_name == "describe_toolset":
+            description += (
+                "\n\nREGLA: toolset_name = nombre CUALIFICADO COMPLETO tal como "
+                "lo devolvió list_toolsets (ej. "
+                '"editor_toolset.toolsets.actor.ActorTools"). Nunca lo acortes '
+                '("ActorTools" → Toolset not found).'
+            )
+        elif remote_name == "list_toolsets":
+            description += (
+                "\n\nREGLA: úsala PRIMERO para obtener los nombres cualificados "
+                "exactos; describe_toolset y call_tool exigen esos nombres literales."
             )
 
         async def _run(

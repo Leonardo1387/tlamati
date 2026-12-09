@@ -223,9 +223,19 @@ class MCPHTTPClient:
 
     @staticmethod
     def _is_session_error(e: MCPError) -> bool:
-        """400 con -32600 = sid ausente/caduco (medido contra Unreal vivo)."""
+        """Sid ausente/caduco → renegociar. Dos firmas medidas contra Unreal
+        vivo: (1) 400 con -32600 (llamada sin Mcp-Session-Id, evidencia
+        HANDOFF_V2_MCP_HTTP §1); (2) 404 con "Unknown session id …" cuando el
+        servidor reinició y perdió la sesión (dogfood ryders 29-nov, sesión
+        23bd4241: el renegocio NO disparó porque solo se buscaba el 400, y el
+        agente cayó al wrapper por terminal — auditoría 08-dic P0-b)."""
         s = str(e)
-        return "HTTP 400" in s or "-32600" in s
+        return (
+            "HTTP 400" in s
+            or "-32600" in s
+            or "HTTP 404" in s
+            or "Unknown session id" in s
+        )
 
     async def close(self) -> None:
         """DELETE de la sesión (spec Streamable HTTP). Fail-soft total:
