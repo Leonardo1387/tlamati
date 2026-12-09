@@ -831,6 +831,13 @@ async def _run_headless(args: argparse.Namespace) -> int:
         tool_list.extend(make_session_search_tools(store.path))
 
     # C3: skills — catalog into prefix, bodies on demand via skill_view.
+    # 08-dic (auditoría ryders): además del catálogo voluntario, el
+    # SkillTriggerInjector inyecta destilados POR GATILLO al tocar el dominio
+    # de una skill (fix de presencia, pedido del fundador). Advisory: se
+    # adjunta al tool result, el prefijo cacheable no se toca.
+    from tlamati.memory.skill_triggers import SkillTriggerInjector
+
+    skill_trigger: SkillTriggerInjector | None = None
     if not args.no_memory:
         cfg_skills = cfg.get("skills") or {}
         extra_dirs = [
@@ -854,6 +861,13 @@ async def _run_headless(args: argparse.Namespace) -> int:
                 library.catalog_text(only=ws_skills or None) if library.catalog()
                 else "(librería vacía — aún)"
             ) + SKILL_DISTILL_RULE
+            # 08-dic: SkillTriggerInjector — destilados por gatillo + skills
+            # del workspace activo AUTO-INYECTADAS al arranque (C6 ya filtraba
+            # el catálogo; ahora además el cuerpo destilado entra al prefijo,
+            # estable por corrida — cache sagrada intacta).
+            skill_trigger = SkillTriggerInjector(library)
+            if ws_skills:
+                system_prompt += skill_trigger.preload(list(ws_skills))
             tool_list.extend(make_skill_tools(library))
             tool_list.extend(
                 make_skill_authoring_tools(
@@ -952,7 +966,9 @@ async def _run_headless(args: argparse.Namespace) -> int:
     from tlamati.mcp.client import status_prompt_block
 
     system_prompt += "\n\n" + status_prompt_block(
-        [t.name for t in tool_list], mcp_errors
+        [t.name for t in tool_list],
+        mcp_errors,
+        server_names=[c.config.name for c in mcp_clients],
     )
 
     tools = Registry(
@@ -962,6 +978,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
         ledger=ledger,
         hooks=hooks,
         late_instructions=late_instr,
+        skill_triggers=skill_trigger,
     )
     budget = Budget(max_context_tokens=ctx_window)
 

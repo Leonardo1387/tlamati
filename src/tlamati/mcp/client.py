@@ -111,28 +111,45 @@ class MCPReport:
 def status_prompt_block(
     tool_names: list[str],
     errors: list[tuple[str, str]] | None = None,
+    server_names: Sequence[str] | None = None,
 ) -> str:
     """Bloque de system prompt con el estado MCP REAL de la sesión.
 
     Cliente #1 (03-dic): preguntó "¿tienes Blender por MCP?" y el modelo
     respondió de memoria paramétrica — inventó "Multi-Client Protocol" y un
-    plugin inexistente. El harness sabe la verdad (tools mcp__* cargadas,
-    servidores fallidos); inyectarla mata la confabulación de raíz."""
+    plugin inexistente. El harness sabe la verdad (tools mcp_* cargadas,
+    servidores fallidos); inyectarla mata la confabulación de raíz.
+
+    BUG candidate 08-dic (auditoría dogfood, confirmado en código): las tools
+    se generan como ``mcp_<server>_<tool>`` (underscore simple, client.py
+    make_mcp_tools) pero este bloque buscaba el prefijo ``mcp__`` (doble) →
+    con servidor vivo reportaba "NINGÚN servidor conectado". Con underscore
+    simple el nombre NO es parseable de vuelta (server y tool pueden llevar
+    underscores), así que el conteo fiable usa ``server_names`` (los callers
+    tienen los clients: ``c.config.name``). Se conserva el parseo ``mcp__``
+    como fallback de compatibilidad.
+    """
     servers: dict[str, int] = {}
-    for name in tool_names:
-        if name.startswith("mcp__"):
-            parts = name.split("__")
-            if len(parts) >= 2:
-                servers[parts[1]] = servers.get(parts[1], 0) + 1
+    for srv in server_names or []:
+        prefix = f"mcp_{srv}_"
+        n = sum(1 for t in tool_names if t.startswith(prefix))
+        if n:
+            servers[srv] = n
+    if not servers:
+        for name in tool_names:
+            if name.startswith("mcp__"):
+                parts = name.split("__")
+                if len(parts) >= 2:
+                    servers[parts[1]] = servers.get(parts[1], 0) + 1
     lines = [
         "## Estado MCP de ESTA sesión (dato real del harness, no memoria)",
     ]
     if servers:
         for srv, n in sorted(servers.items()):
-            lines.append(f"- Servidor '{srv}' CONECTADO: {n} tools mcp__{srv}__* disponibles")
+            lines.append(f"- Servidor '{srv}' CONECTADO: {n} tools mcp_{srv}_* disponibles")
     else:
         lines.append(
-            "- NINGÚN servidor MCP conectado. No existen tools mcp__* en esta sesión."
+            "- NINGÚN servidor MCP conectado. No existen tools mcp_* en esta sesión."
         )
     for srv, why in errors or []:
         lines.append(f"- Servidor '{srv}' FALLÓ: {why}")

@@ -39,6 +39,7 @@ from tlamati.providers.base import ToolSpec
 
 if TYPE_CHECKING:  # B4: policy.config importa Permission de aquí → ciclo evitado
     from tlamati.context.late_instructions import LateInstructions
+    from tlamati.memory.skill_triggers import SkillTriggerInjector
     from tlamati.policy.config import Policy
     from tlamati.policy.ledger import Ledger
 
@@ -133,6 +134,7 @@ class Registry:
         ledger: Ledger | None = None,
         hooks: HookRegistry | None = None,
         late_instructions: LateInstructions | None = None,
+        skill_triggers: SkillTriggerInjector | None = None,
     ):
         self._tools: dict[str, Tool] = {}
         self.approver = approver
@@ -142,6 +144,10 @@ class Registry:
         # agente toca un repo FUERA del cwd inicial. Advisory: adjunta un
         # recordatorio al tool result (mensaje nuevo), nunca muta el prefijo.
         self.late_instructions = late_instructions
+        # 08-dic (auditoría ryders): presencia de skills — destilado forzado
+        # por gatillo cuando un tool toca el dominio de una skill. Mismo
+        # mecanismo advisory que late_instructions (nunca muta el prefijo).
+        self.skill_triggers = skill_triggers
         # D2: hooks (plugins). Con ledger, el plugin INTERNO de auditoría se
         # registra SIEMPRE (B5 no es opcional; migración real de _log): el
         # registro de tool_events ahora vive en after_tool de ese plugin.
@@ -317,6 +323,13 @@ class Registry:
             reminder = self.late_instructions.reminder(name, args)
             if reminder:
                 content += reminder
+        # 08-dic: presencia de skills — si el tool toca el dominio de una
+        # skill con triggers (y no cargada aún), adjuntar su destilado.
+        # Advisory, dedup por corrida, prefijo intacto (donor: 1a).
+        if self.skill_triggers is not None:
+            skill_reminder = self.skill_triggers.maybe_inject(name, args)
+            if skill_reminder:
+                content += skill_reminder
         # B4 trifecta: un tool que PRODUCE contenido no confiable (p.ej.
         # terminal con red) marca el resultado y la corrida entera.
         untrusted = bool(tool.produces_untrusted and not is_error)

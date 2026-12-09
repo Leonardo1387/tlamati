@@ -396,6 +396,7 @@ class TlamatiApp(App[None]):
         sandbox_net: bool | None = None,
         mcp_tools: Sequence[Tool] = (),
         mcp_errors: Sequence[tuple[str, str]] = (),
+        mcp_server_names: Sequence[str] = (),
     ) -> None:
         super().__init__()
         self.workdir = workdir or Path.cwd()
@@ -406,6 +407,12 @@ class TlamatiApp(App[None]):
         # subprocess/Lock atado a otro loop es terreno de fallos silenciosos).
         self._mcp_tools: list[Tool] = list(mcp_tools)
         self._mcp_errors: list[tuple[str, str]] = list(mcp_errors)
+        # 08-dic: nombres de servidor para el bloque de estado MCP (con el
+        # naming mcp_<server>_<tool> el nombre no es parseable de vuelta).
+        self._mcp_server_names: list[str] = list(mcp_server_names)
+        # 08-dic (handoff §2.3): routing/workspace de la TUI se resuelve UNA
+        # vez con el primer prompt (auto-inyección de skills del workspace).
+        self._routing_resolved = False
         # SEC.2: la TUI recibe los flags de sandbox IGUAL que headless (antes
         # llamaba make_tools() sin flags → red inalcanzable aunque el flag
         # existiera; mismo patrón que el pitfall #5 de E3d con --skills-dir).
@@ -589,7 +596,9 @@ class TlamatiApp(App[None]):
             from tlamati.mcp.client import status_prompt_block
 
             system_prompt += "\n\n" + status_prompt_block(
-                [t.name for t in self._mcp_tools], self._mcp_errors
+                [t.name for t in self._mcp_tools],
+                self._mcp_errors,
+                server_names=self._mcp_server_names,
             )
             instr = load_instructions(self.workdir)
             if instr.found:
@@ -651,6 +660,7 @@ class TlamatiApp(App[None]):
                 tool_list.extend(make_memory_tools(mem_store))
             except OSError:
                 pass
+            skill_trigger = None
             try:
                 # E3d PASO A: mismas raíces que headless — extra dirs (flag/
                 # config) + ~/.hermes/skills al final SI existe (ceremonia
@@ -669,6 +679,12 @@ class TlamatiApp(App[None]):
                     library.catalog_text() if library.catalog()
                     else "(librería vacía — aún)"
                 ) + SKILL_DISTILL_RULE
+                # 08-dic: presencia de skills — destilados por gatillo al
+                # tocar el dominio de una skill con triggers (espejo de
+                # headless; advisory en tool result, prefijo intacto).
+                from tlamati.memory.skill_triggers import SkillTriggerInjector
+
+                skill_trigger = SkillTriggerInjector(library)
                 tool_list.extend(make_skill_tools(library))
                 tool_list.extend(
                     make_skill_authoring_tools(
@@ -692,6 +708,7 @@ class TlamatiApp(App[None]):
                 policy=policy,
                 ledger=self.ledger,
                 late_instructions=late_instr,
+                skill_triggers=skill_trigger,
             )
             self.budget = Budget(
                 # s23: mismo resolutor que headless (pitfall #5: el TUI
@@ -989,6 +1006,28 @@ class TlamatiApp(App[None]):
     async def _run_prompt(self, text: str) -> None:
         assert self.registry is not None and self.provider is not None
         assert self.budget is not None
+        # 08-dic (handoff §2.3): en la TUI el workspace se resuelve con el
+        # PRIMER prompt (no hay --workspace/task de arranque). Una sola vez
+        # por corrida: routing.md del proyecto + auto-inyección de destilados
+        # de las skills cableadas al workspace activo. Estable tras el primer
+        # turno (el prefijo ya no vuelve a mutar por esto).
+        if not self._routing_resolved:
+            self._routing_resolved = True
+            with contextlib.suppress(Exception):
+                from tlamati.context.routing import load_routing
+                from tlamati.context.routing import (
+                    render_for_prompt as render_routing_for_prompt,
+                )
+
+                routing = load_routing(self.workdir, task=text)
+                if routing.found:
+                    self._system_prompt += render_routing_for_prompt(routing)
+                if routing.active and routing.active.skills:
+                    st = self.registry.skill_triggers
+                    if st is not None:
+                        self._system_prompt += st.preload(list(routing.active.skills))
+                if routing.error:
+                    self._note(f"[routing] aviso: {routing.error}")
         self._control = LoopControl()  # fresca: abort de la corrida anterior no contagia
         try:
             result = await run_loop(
@@ -1326,6 +1365,7 @@ async def run_tui_async(
         sandbox_net=sandbox_net,
         mcp_tools=mcp_tools,
         mcp_errors=mcp_load_errors,
+        mcp_server_names=[c.config.name for c in mcp_clients],
     )
     try:
         await app.run_async()

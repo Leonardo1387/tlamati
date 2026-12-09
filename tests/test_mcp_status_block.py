@@ -39,6 +39,26 @@ class TestStatusPromptBlock:
         bloque = status_prompt_block(["terminal", "mcp_parecido"])
         assert "NINGÚN servidor MCP conectado" in bloque
 
+    def test_naming_real_single_underscore_con_server_names(self) -> None:
+        """Bug 08-dic confirmado: make_mcp_tools genera mcp_<server>_<tool>
+        (underscore simple) pero el bloque buscaba mcp__ (doble) → con
+        servidor vivo decía "NINGÚN servidor conectado". El fix usa los
+        nombres de servidor (los callers tienen los clients)."""
+        names = ["terminal", "mcp_unreal_call_tool", "mcp_unreal_describe_toolset"]
+        bloque = status_prompt_block(names, None, server_names=["unreal"])
+        assert "'unreal' CONECTADO: 2 tools" in bloque
+        assert "NINGÚN" not in bloque
+
+    def test_sin_server_names_el_viejo_naming_doble_sigue_funcionando(self) -> None:
+        """Fallback de compatibilidad: parseo mcp__ sigue vivo."""
+        bloque = status_prompt_block(["mcp__blender__get_scene"])
+        assert "'blender' CONECTADO: 1 tools" in bloque
+
+    def test_server_conectado_cero_tools_no_aparece(self) -> None:
+        """Servidor que conectó pero expuso 0 tools: no mentir con CONECTADO."""
+        bloque = status_prompt_block(["terminal"], None, server_names=["fantasma"])
+        assert "NINGÚN servidor MCP conectado" in bloque
+
 
 class TestBlockLlegaAlPromptHeadless:
     """Integración: _run_headless debe inyectar el bloque en el system prompt."""
