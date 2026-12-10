@@ -54,8 +54,18 @@ JUDGE_SYSTEM = (
     "existente sin añadir nada.\n"
     "Criterio de evidencia: si el transcript NO muestra que los pasos "
     "funcionaron (solo que el agente los afirmó), como máximo candidate.\n"
+    "REGLA DE RE-APERTURA (09-dic): si el transcript muestra RECHAZO HUMANO "
+    "de una solución anterior ('sigue mal', 'no funcionó', 'no hizo nada', "
+    "nombre de actor pegado desde el motor) Y esta sesión creó una skill "
+    "NUEVA del mismo dominio en vez de corregir la existente → verdict "
+    "discard para la NUEVA, y añade el nombre de la skill ORIGINAL culpable "
+    "a revert_unverified (su corrección/experta debe fusionarse ahí, no en "
+    "una paralela). Una corrección de experto en el transcript (p.ej. "
+    "'borra el actor, re-impórtalo, re-asigna meshes/texturas') es señal "
+    "ALTA de que el patch a la skill original era obligatorio.\n"
     "Responde EXCLUSIVAMENTE JSON: {\"verdicts\": [{\"name\": \"...\", "
-    "\"verdict\": \"keep|candidate|discard\", \"reason\": \"1 frase\"}]}"
+    "\"verdict\": \"keep|candidate|discard\", \"reason\": \"1 frase\"}], "
+    "\"revert_unverified\": [\"nombre-skill-original\"]}"
 )
 
 MAX_EXTRACT_CHARS = 12_000
@@ -138,7 +148,13 @@ def skills_touched_this_session(
 def _judge_extract(messages: list[Message]) -> str:
     lines: list[str] = []
     for m in messages:
-        if m.role == "assistant":
+        if m.role == "user":
+            # Pieza B (09-dic): el rechazo humano y la receta del experto
+            # viven en mensajes de USER — el juez no puede juzgar reopen si
+            # no los ve. Cap por mensaje para no comerse el presupuesto.
+            if m.content:
+                lines.append(f"humano: {m.content[:400]}")
+        elif m.role == "assistant":
             if m.content:
                 lines.append(f"asistente: {m.content[:400]}")
             for tc in m.tool_calls:
@@ -156,7 +172,11 @@ def _judge_extract(messages: list[Message]) -> str:
     return text[-MAX_EXTRACT_CHARS:]
 
 
-def parse_judge_output(raw: str) -> list[SkillVerdict]:
+def parse_judge_output(raw: str) -> tuple[list[SkillVerdict], list[str]]:
+    """Devuelve (verdicts, revert_unverified). Pieza B: revert_unverified son
+    nombres de skills ORIGINALES que el juez manda de vuelta a unverified
+    (rechazo humano detectado en el transcript). Lista ausente/inválida = []
+    (backward-compatible con respuestas del juez viejo)."""
     text = raw.strip()
     if text.startswith("```"):
         parts = text.split("\n")
@@ -176,7 +196,14 @@ def parse_judge_output(raw: str) -> list[SkillVerdict]:
         vd = str(v.get("verdict", "")).strip()
         if nm and vd in ("keep", "candidate", "discard"):
             out.append(SkillVerdict(name=nm, verdict=vd, reason=str(v.get("reason", ""))[:300]))
-    return out
+    revert: list[str] = []
+    rv = data.get("revert_unverified")
+    if isinstance(rv, list):
+        for item in rv:
+            s = str(item).strip()
+            if s and re.fullmatch(r"[a-z0-9][a-z0-9_-]*", s):
+                revert.append(s)
+    return out, revert
 
 
 def _set_status(skill_md: Path, status: str) -> None:
@@ -248,7 +275,7 @@ async def judge_skills(
     if not text:
         return (), (), "modelo devolvió vacío"
     try:
-        verdicts = parse_judge_output(text)
+        verdicts, revert = parse_judge_output(text)
     except (ValueError, json.JSONDecodeError) as e:
         return (), (), f"respuesta no es JSON válido: {e}"
     vmap = {v.name: v for v in verdicts}
@@ -270,6 +297,14 @@ async def judge_skills(
             p = _archive(base, user_root)
             if p:
                 archived.append(p)
+    # Pieza B: revert-status — skills ORIGINALES (no necesariamente tocadas
+    # esta sesión) que el juez manda de vuelta a unverified porque el humano
+    # rechazó la solución que destilaron. Solo user_root; solo si existe.
+    for name in revert:
+        base = find_skill_in_root(library, name, user_root)
+        if base is None:
+            continue
+        _set_status(base / "SKILL.md", "unverified")
     library.rescan()
     return tuple(verdicts), tuple(archived), None
 

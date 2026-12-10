@@ -133,20 +133,30 @@ class TestJudgeParsing:
             {"name": "a", "verdict": "keep", "reason": "probada"},
             {"name": "b", "verdict": "discard", "reason": "trivial"},
         ]})
-        vs = parse_judge_output(raw)
+        vs, revert = parse_judge_output(raw)
         assert [v.verdict for v in vs] == ["keep", "discard"]
+        assert revert == []
 
     def test_fences_and_junk(self) -> None:
         raw = 'va:\n```json\n{"verdicts": [{"name":"a","verdict":"candidate"}]}\n```'
-        vs = parse_judge_output(raw)
+        vs, _ = parse_judge_output(raw)
         assert vs[0].verdict == "candidate"
 
     def test_bad_verdict_dropped(self) -> None:
-        assert parse_judge_output('{"verdicts":[{"name":"a","verdict":"maybe"}]}') == []
+        assert parse_judge_output('{"verdicts":[{"name":"a","verdict":"maybe"}]}') == ([], [])
 
     def test_no_json_raises(self) -> None:
         with pytest.raises(ValueError):
             parse_judge_output("sin json aqui")
+
+    def test_revert_unverified_parsed_and_sanitized(self) -> None:
+        raw = json.dumps({
+            "verdicts": [{"name": "nueva", "verdict": "discard", "reason": "paralela"}],
+            "revert_unverified": ["original", "Mala/CASE", "", "con espacio"],
+        })
+        vs, revert = parse_judge_output(raw)
+        assert vs[0].name == "nueva"
+        assert revert == ["original"]
 
 
 class TestClosePipeline:

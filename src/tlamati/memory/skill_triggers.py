@@ -63,6 +63,43 @@ class TriggerSpec:
     triggers: tuple[str, ...]
     version: str  # sha256[:12] del SKILL.md (dedup por contenido)
     destilado: str  # texto a inyectar (ya capado)
+    status: str = ""  # frontmatter status ("" | unverified | candidate | retired)
+    source_session: str = ""  # provenance.source_session (puente de auditoría)
+
+
+# Pieza A (handoff 09-dic): advisory de honestidad para skills destiladas de
+# auto-reporte. Viaja en el tool result / mensaje nuevo — prefijo intacto.
+UNVERIFIED_ADVISORY = (
+    "[skill unverified — destilada de auto-reporte, NO validada por humano; "
+    "verifica en el motor antes de confiar]\n"
+)
+
+# Pieza B: lista chica y honesta de rechazo humano (NO inventar NLP — handoff).
+# Falsos positivos = advisory de más (inofensivo); falsos negativos = status quo.
+REJECTION_PHRASES: tuple[str, ...] = (
+    "sigue mal",
+    "sigue roto",
+    "sigue rota",
+    "no funcionó",
+    "no funciono",
+    "no hizo nada",
+    "está mal",
+    "esta mal",
+    "quedó mal",
+    "quedo mal",
+    "no lo arreglaste",
+    "no lo hiciste",
+    "still broken",
+    "still wrong",
+    "didn't work",
+    "did not work",
+    "did nothing",
+)
+
+
+def has_rejection(text_lower: str) -> bool:
+    """¿El mensaje (ya en minúsculas) contiene una frase de rechazo humano?"""
+    return any(p in text_lower for p in REJECTION_PHRASES)
 
 
 def _skill_version(skill: Skill) -> str:
@@ -122,6 +159,7 @@ class SkillTriggerInjector:
     def __init__(self, library: SkillLibrary | None) -> None:
         self._library = library
         self._injected: set[tuple[str, str]] = set()  # (name, version)
+        self._user_injected: set[tuple[str, str]] = set()  # (name, "reopen")
         self._specs: list[TriggerSpec] | None = None  # caché perezosa
 
     # ---------------------------------------------------------------- API
@@ -182,15 +220,86 @@ class SkillTriggerInjector:
                 self._injected.add((spec.name, spec.version))
                 if not spec.destilado:
                     continue  # skill sin destilado legible: silencio honesto
+                advisory = (
+                    UNVERIFIED_ADVISORY if spec.status == "unverified" else ""
+                )
                 parts.append(
                     "\n\n[system-reminder — SKILL DETONADA] Esta operación toca "
                     f"{hit!r}: existe la skill {spec.name!r} con conocimiento "
-                    "medido para esta tarea. Destilado (cuerpo completo con "
+                    "medido para esta tarea. "
+                    + advisory
+                    + "Destilado (cuerpo completo con "
                     f"skill_view(name=\"{spec.name}\")):\n{spec.destilado}"
                 )
             return "".join(parts) if parts else None
         except Exception:
             return None  # advisory: jamás romper el loop por un recordatorio
+
+    def scan_user_message(self, text: str) -> str | None:
+        """Pieza B (handoff 09-dic): los nombres que el humano pega desde el
+        motor (actors, refPaths /Game/...) llegan en el PROMPT, no en args de
+        tool → maybe_inject no los ve. Este scan corre sobre el mensaje del
+        usuario con el MISMO matcher de triggers, y añade la señal de
+        RECHAZO HUMANO: si el mensaje rechaza ("sigue mal", …) y la skill
+        gatillada es unverified, el advisory es FUERTE: re-abrir la skill
+        original con patch/edit, NO crear una paralela.
+
+        Advisory puro: nunca lanza, nunca muta el prefijo (se entrega como
+        mensaje nuevo en la conversación, igual que late_instructions)."""
+        if self._library is None or not text:
+            return None
+        try:
+            specs = self._build_specs()
+            if not specs:
+                return None
+            low = text.lower()
+            rejected = has_rejection(low)
+            parts: list[str] = []
+            for spec in specs:
+                hit = next((t for t in spec.triggers if t.lower() in low), None)
+                if hit is None:
+                    continue
+                if rejected and spec.status == "unverified":
+                    if (spec.name, "reopen") in self._user_injected:
+                        continue
+                    self._user_injected.add((spec.name, "reopen"))
+                    src = (
+                        f" (sesión original: {spec.source_session} — auditable"
+                        " en sessions.db)"
+                        if spec.source_session
+                        else ""
+                    )
+                    parts.append(
+                        "\n\n[RECHAZO HUMANO sobre skill "
+                        f"{spec.name!r} (unverified){src}: la solución que "
+                        "destiló NO funcionó en el motor. REGLA: NO crees una "
+                        "skill nueva para esto — tu tarea al cerrar es "
+                        "skill_manage action=patch/edit sobre "
+                        f"{spec.name!r} con la corrección del experto (p.ej. "
+                        "borrar actor + re-importar + meshes/texturas), y "
+                        "dejar status: unverified hasta validación humana. "
+                        "Destilado de la skill culpable:\n" + spec.destilado
+                    )
+                else:
+                    if (spec.name, spec.version) in self._injected:
+                        continue
+                    self._injected.add((spec.name, spec.version))
+                    if not spec.destilado:
+                        continue
+                    advisory = (
+                        UNVERIFIED_ADVISORY if spec.status == "unverified" else ""
+                    )
+                    parts.append(
+                        "\n\n[system-reminder — SKILL DETONADA por mensaje del "
+                        f"usuario] El humano menciona {hit!r}: existe la skill "
+                        f"{spec.name!r} para este dominio. "
+                        + advisory
+                        + "Destilado (cuerpo completo con "
+                        f"skill_view(name=\"{spec.name}\")):\n{spec.destilado}"
+                    )
+            return "".join(parts) if parts else None
+        except Exception:
+            return None  # advisory: jamás romper el loop
 
     # ------------------------------------------------------------- interno
     def _build_specs(self) -> list[TriggerSpec]:
@@ -209,6 +318,10 @@ class SkillTriggerInjector:
                         triggers=triggers,
                         version=_skill_version(sk),
                         destilado=distill(sk),
+                        status=sk.status,
+                        source_session=str(
+                            sk.provenance.get("source_session") or ""
+                        ),
                     )
                 )
             self._specs = specs

@@ -12,6 +12,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tlamati.memory.skills import SkillLibrary
 
 DEFAULT_THRESHOLD = 0.55
 
@@ -71,3 +75,24 @@ def lint(entries: dict[str, list[str]], threshold: float = DEFAULT_THRESHOLD) ->
     # Estable: sort por -score conserva orden de aparición en empates.
     findings.sort(key=lambda f: -f.score)
     return findings
+
+
+def lint_unverified_skills(library: SkillLibrary) -> list[Finding]:
+    """Pieza A (handoff 09-dic): señalar skills con status unverified —
+    destiladas de auto-reporte y todavía NO validadas por humano. ADVISORY
+    puro (invariante 3: nunca muta archivos). Orden = catálogo (determinista).
+    """
+    out: list[Finding] = []
+    for sk in library.catalog():
+        if sk.status == "unverified":
+            out.append(
+                Finding(
+                    kind="unverified_skill",
+                    target_a="skills",
+                    entry_a=sk.name,
+                    target_b="",
+                    entry_b=str(sk.path),
+                    score=0.0,
+                )
+            )
+    return out

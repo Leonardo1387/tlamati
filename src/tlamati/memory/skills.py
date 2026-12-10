@@ -43,7 +43,8 @@ class Skill:
     description: str
     path: Path  # SKILL.md
     category: str = ""
-    status: str = ""  # frontmatter status (C8 judge: "" | candidate | retired)
+    # frontmatter status (C8 judge + Pieza A): "" | unverified | candidate | retired
+    status: str = ""
     provenance: dict[str, Any] = field(default_factory=dict)  # extra keys, preserved
     fm_extra: dict[str, Any] = field(default_factory=dict)
 
@@ -184,7 +185,11 @@ class SkillLibrary:
             if allowed is not None and s.name.lower() not in allowed:
                 continue
             prefix = f"{s.category}/" if s.category else ""
-            mark = " (candidate)" if s.status == "candidate" else ""
+            mark = ""
+            if s.status == "candidate":
+                mark = " (candidate)"
+            elif s.status == "unverified":
+                mark = " (unverified)"
             lines.append(f"- {prefix}{s.name}: {s.description}{mark}")
         return "\n".join(lines)
 

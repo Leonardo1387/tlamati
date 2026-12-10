@@ -138,8 +138,11 @@ def _guard_rel(rel_path: str) -> str | None:
     return None
 
 
-def _stamp_touched(skill_md: Path, session_id: str) -> None:
+def _stamp_touched(skill_md: Path, session_id: str, status: str | None = None) -> None:
     """Append session_id to provenance.touched_by, frontmatter only.
+
+    ``status`` (Pieza A): si no es None, reescribe el campo status del
+    frontmatter en la misma pasada ("" lo elimina).
 
     Best-effort by design: the body was already written+validated; losing the
     stamp must never turn a successful patch into a failed write. On any
@@ -164,10 +167,38 @@ def _stamp_touched(skill_md: Path, session_id: str) -> None:
         prov["touched_by"] = tb
         prov.setdefault("source_session", session_id)
         fm["provenance"] = prov
+        if status is not None:
+            if status:
+                fm["status"] = status
+            else:
+                fm.pop("status", None)
         new_fm = yaml.safe_dump(fm, sort_keys=False, width=10_000).strip()
         skill_md.write_text(
             f"---\n{new_fm}\n---\n" + text[m.end():], encoding="utf-8"
         )
+    except (OSError, yaml.YAMLError):
+        return
+
+
+def _apply_status(skill_md: Path, status: str | None) -> None:
+    """Pieza A: reescribe SOLO el campo status del frontmatter (best-effort).
+    None = no tocar; "" = eliminar (verificada); cualquier otro valor se escribe."""
+    if status is None:
+        return
+    try:
+        text = skill_md.read_text(encoding="utf-8")
+        m = re.match(r"^---\s*\n(.*?)\n---\s*\n?", text, re.DOTALL)
+        if m is None:
+            return
+        fm = yaml.safe_load(m.group(1))
+        if not isinstance(fm, dict):
+            return
+        if status:
+            fm["status"] = status
+        else:
+            fm.pop("status", None)
+        new_fm = yaml.safe_dump(fm, sort_keys=False, width=10_000).strip()
+        skill_md.write_text(f"---\n{new_fm}\n---\n" + text[m.end():], encoding="utf-8")
     except (OSError, yaml.YAMLError):
         return
 
@@ -228,6 +259,10 @@ def make_skill_authoring_tools(
             text = _render(
                 name, desc, category, body,
                 provenance={k: v for k, v in prov.items() if v},
+                # Pieza A (09-dic): TODA skill destilada de un auto-reporte es
+                # no-verificada por construcción. KISS: nacen todas unverified;
+                # la validación humana (verified: true) las PROMUEVE.
+                status="unverified",
             )
             d.mkdir(parents=True, exist_ok=False)
             tmp = d / "SKILL.md"
@@ -277,9 +312,10 @@ def make_skill_authoring_tools(
                 prov["touched_by"] = tb
                 prov.setdefault("source_session", session_id)
                 prov.setdefault("created_at", stamp)
+            verified = bool(args.get("verified"))
             text = _render(
                 name, desc, category, body, provenance=prov or None,
-                status=(cur.status if cur else ""),
+                status=("" if verified else (cur.status if cur else "")),
                 fm_extra=(cur.fm_extra if cur and cur.fm_extra else None),
             )
             try:
@@ -318,6 +354,10 @@ def make_skill_authoring_tools(
                 return f"{perr} (aviso: el frontmatter quedó roto tras el patch)"
             if session_id:
                 _stamp_touched(sk_md, session_id)
+            # Pieza A: verified: true tras evidencia real PROMUEVE a verificada;
+            # sin verified, el patch deja el status intacto (unverified sigue).
+            if bool(args.get("verified")):
+                _apply_status(sk_md, "")
             library.rescan()
             modo = "todos" if args.get("replace_all") else "1"
             return f"OK: skill {name!r} parcheada ({modo} reemplazo) en {sk_md}"
@@ -403,6 +443,14 @@ def make_skill_authoring_tools(
                     "old_string": {"type": "string", "description": "patch: texto exacto a buscar"},
                     "new_string": {"type": "string", "description": "patch: reemplazo"},
                     "replace_all": {"type": "boolean"},
+                    "verified": {
+                        "type": "boolean",
+                        "description": (
+                            "patch/edit: pasar true SOLO tras verificación real en el "
+                            "dominio (motor, output medido) o validación humana — "
+                            "promueve una skill unverified a verificada"
+                        ),
+                    },
                 },
                 "required": ["action", "name"],
             },

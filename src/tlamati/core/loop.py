@@ -523,6 +523,15 @@ async def run_loop(
     if user_images:
         markers = "\n".join(im.marker() for im in user_images)
         prompt_text = f"{user_prompt}\n{markers}" if user_prompt else markers
+    # Pieza B (handoff 09-dic): scan de triggers sobre el mensaje del USUARIO
+    # (nombres de actor pegados desde el motor + rechazo humano → advisory de
+    # reopen). Se adjunta al primer mensaje user ANTES de la primera llamada:
+    # el prefijo cacheable (system+tools) queda intacto y no se inyecta ningún
+    # mensaje sintético mid-loop. Advisory: scan_user_message nunca lanza.
+    if tools.skill_triggers is not None:
+        adv = tools.skill_triggers.scan_user_message(prompt_text)
+        if adv:
+            prompt_text += adv
     first = Message(role="user", content=prompt_text, images=user_images)
     _append(state, first, on_message)
     abort_flag = {"set": False}
