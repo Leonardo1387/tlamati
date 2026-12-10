@@ -88,6 +88,7 @@ from tlamati.memory.skills import SkillLibrary, default_skill_roots, make_skill_
 from tlamati.memory.store import MemoryStore, default_memory_dir, seed_if_empty
 from tlamati.memory.tools import make_memory_tools
 from tlamati.plan.mode import PlanState
+from tlamati.plugins import HookRegistry
 from tlamati.policy.config import Policy, PolicyConfig
 from tlamati.policy.ledger import Ledger
 from tlamati.providers.anthropic_messages import AnthropicMessages
@@ -397,10 +398,16 @@ class TlamatiApp(App[None]):
         mcp_tools: Sequence[Tool] = (),
         mcp_errors: Sequence[tuple[str, str]] = (),
         mcp_server_names: Sequence[str] = (),
+        hooks: HookRegistry | None = None,
     ) -> None:
         super().__init__()
         self.workdir = workdir or Path.cwd()
         self._session_db_arg = session_db
+        # D2→TUI: hooks de plugins cargados por run_tui_async (mismo patrón
+        # que mcp_tools: lo sync/dependiente del proceso se resuelve ANTES de
+        # Textual y viaja pre-construido). None = registry vacío (el audit
+        # interno del Registry se registra igual, B5 no opcional).
+        self._hooks = hooks
         # D3→TUI: las tools MCP llegan PRE-CARGADAS por run_tui_async (que
         # conecta los servidores DENTRO del loop de Textual — conectarlas en
         # _setup_run cruzaría loops: asyncio.run anidado revienta y un
@@ -707,6 +714,7 @@ class TlamatiApp(App[None]):
                 approver=self._approver,
                 policy=policy,
                 ledger=self.ledger,
+                hooks=self._hooks,
                 late_instructions=late_instr,
                 skill_triggers=skill_trigger,
             )
@@ -1291,6 +1299,8 @@ def run_tui(
     sandbox_net: bool | None = None,
     mcp_config: str | None = None,
     no_mcp: bool = False,
+    plugins_extra_dirs: list[Path] | None = None,
+    no_plugins: bool = False,
 ) -> int:
     """Entry point del CLI. `textual` es extra opcional (decisión #4).
 
@@ -1319,6 +1329,8 @@ def run_tui(
             sandbox_net=sandbox_net,
             mcp_config=mcp_config,
             no_mcp=no_mcp,
+            plugins_extra_dirs=plugins_extra_dirs,
+            no_plugins=no_plugins,
         )
     )
 
@@ -1334,12 +1346,38 @@ async def run_tui_async(
     sandbox_net: bool | None = None,
     mcp_config: str | None = None,
     no_mcp: bool = False,
+    plugins_extra_dirs: list[Path] | None = None,
+    no_plugins: bool = False,
 ) -> int:
     """Cara asíncrona de la TUI: conecta MCP en ESTE loop (el mismo que
     correrá Textual), pasa las tools pre-cargadas a TlamatiApp y cierra los
     servidores al salir (nunca raise — close_mcp ya es fail-soft)."""
     from tlamati.cli import load_config, resolve_mcp_servers
     from tlamati.mcp.client import close_mcp, load_mcp_servers
+    from tlamati.plugins import HookRegistry, load_plugins
+
+    # D2→TUI: los plugins se cargan IGUAL que en headless (cli.py::_run_headless)
+    # — discovery fail-soft + línea [plugins] por stderr. Se hace aquí (antes de
+    # Textual) porque load_plugins es sync y no depende del loop. El registry
+    # viaja a la app, que lo pasa al Registry de tools: sin esto la cara
+    # interactiva no captura trayectoria ni aplica hooks de plugin alguno.
+    hooks = HookRegistry()
+    if not no_plugins:
+        cfg = load_config()
+        cfg_plugins = cfg.get("plugins") or {}
+        extra_dirs = [
+            Path(os.path.expanduser(str(d)))
+            for d in list(plugins_extra_dirs or [])
+            + list(cfg_plugins.get("extra_dirs") or [])
+        ]
+        plugin_report = load_plugins(
+            hooks, project_root=Path.cwd(), extra_dirs=extra_dirs
+        )
+        print(
+            f"[plugins] {len(plugin_report.loaded)} cargado(s), "
+            f"{len(plugin_report.failed)} fallido(s)",
+            file=sys.stderr,
+        )
 
     mcp_tools: list[Any] = []
     mcp_clients: list[Any] = []
@@ -1366,6 +1404,7 @@ async def run_tui_async(
         mcp_tools=mcp_tools,
         mcp_errors=mcp_load_errors,
         mcp_server_names=[c.config.name for c in mcp_clients],
+        hooks=hooks,
     )
     try:
         await app.run_async()

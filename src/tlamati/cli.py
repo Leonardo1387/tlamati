@@ -1723,6 +1723,13 @@ def main(argv: list[str] | None = None) -> int:
             # servidores dentro del loop de Textual (run_tui_async).
             mcp_config=args.mcp_config,
             no_mcp=args.no_mcp,
+            # D2→TUI (fix 09-dic): los plugins SOLO se cargaban en headless —
+            # la TUI no capturaba trayectoria (trajectory_plugin) ni aplicaba
+            # hooks. Mismos flags (--plugins-dir / --no-plugins) que headless.
+            plugins_extra_dirs=[
+                Path(os.path.expanduser(d)) for d in list(args.plugins_dir)
+            ],
+            no_plugins=args.no_plugins,
         )
     build_parser().print_help()
     return 0
