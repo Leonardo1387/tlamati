@@ -744,6 +744,7 @@ async def _run_inner(
                         "summary_failed": report.summary_failed,
                         "tokens_before": report.tokens_before,
                         "tokens_after": report.tokens_after,
+                        "dump_path": report.dump_path,
                     },
                 )
                 breakdown = budget.breakdown(state.system, tool_specs, state.history)

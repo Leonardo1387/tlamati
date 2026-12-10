@@ -608,7 +608,11 @@ def _printer(quiet: bool) -> Any:
                 f"[compaction] micro={data['microcompacted']} "
                 f"resumidos={data['summarized']} "
                 f"tokens {data['tokens_before']}→{data['tokens_after']}"
-                + (" (resumen FALLÓ: ventana nueva)" if data["summary_failed"] else ""),
+                + (
+                    f" (resumen FALLÓ → dump en {data['dump_path']})"
+                    if data["summary_failed"] and data.get("dump_path")
+                    else (" (resumen FALLÓ: ventana nueva)" if data["summary_failed"] else "")
+                ),
                 file=sys.stderr,
                 flush=True,
             )

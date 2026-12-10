@@ -196,9 +196,9 @@ class TestCompactor:
             m.content for m in out if m.content.startswith("[CONTEXTO COMPACTADO")
         )
 
-    async def test_window_drop_when_summary_fails(self) -> None:
+    async def test_window_drop_when_summary_fails(self, tmp_path: Path) -> None:
         h = _history(6)
-        comp = Compactor(CFG, FakeSummarizer(None))  # cadena agotada
+        comp = Compactor(CFG, FakeSummarizer(None), dump_dir=tmp_path)  # cadena agotada
         out, report = await comp.compact(
             h, system="s", tools=(), budget=Budget(100_000), status="exceeded"
         )
@@ -206,7 +206,40 @@ class TestCompactor:
         marker = next(
             m.content for m in out if m.content.startswith("[COMPACTACIÓN DE EMERGENCIA]")
         )
-        assert "descartaron" in marker  # degradación HONESTA, nunca silenciosa
+        # degradación HONESTA, nunca silenciosa — y ahora con copia en disco
+        assert "descartaron" in marker
+        assert report.dump_path is not None
+        assert report.dump_path in marker  # el agente sabe DÓNDE leer
+        dump = Path(report.dump_path)
+        assert dump.exists()
+        body = dump.read_text(encoding="utf-8")
+        assert "TLAMATI COMPACT DUMP" in body
+        assert BIG in body  # el contenido descartado sobrevive íntegro
+
+    async def test_no_dump_when_summary_succeeds(self, tmp_path: Path) -> None:
+        comp = Compactor(CFG, FakeSummarizer("RESUMEN-OK"), dump_dir=tmp_path)
+        _, report = await comp.compact(
+            _history(6), system="s", tools=(), budget=Budget(100_000), status="exceeded"
+        )
+        assert report is not None and report.summary_failed is False
+        assert report.dump_path is None
+        assert list(tmp_path.iterdir()) == []  # sin ruido cuando todo salió bien
+
+    async def test_dump_failsoft_on_unwritable_dir(self, tmp_path: Path) -> None:
+        """Si el dump mismo falla (dir imposible), la compactación NO truena:
+        cae al marker honesto viejo (ventana nueva sin copia)."""
+        blocker = tmp_path / "soy_un_archivo"
+        blocker.write_text("x", encoding="utf-8")
+        comp = Compactor(CFG, FakeSummarizer(None), dump_dir=blocker)  # mkdir→OSError
+        out, report = await comp.compact(
+            _history(6), system="s", tools=(), budget=Budget(100_000), status="exceeded"
+        )
+        assert report is not None and report.summary_failed is True
+        assert report.dump_path is None
+        marker = next(
+            m.content for m in out if m.content.startswith("[COMPACTACIÓN DE EMERGENCIA]")
+        )
+        assert "NO está disponible" in marker
 
     async def test_warn_only_microcompacts_no_model_call(self) -> None:
         h = _history(6)

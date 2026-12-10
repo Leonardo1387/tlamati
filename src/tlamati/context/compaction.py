@@ -29,12 +29,20 @@ window) is rendered to text and summarized by a CHEAP model with a fallback
 chain. If every model in the chain fails, we degrade to a budget-compaction
 window drop (donor: codex compact_token_budget.rs — sometimes a fresh window
 is cheaper than summarizing) with an HONEST marker, never a silent loss.
+
+EMERGENCY DUMP (10-dic, incidente real: sesión Ryders perdió el hilo porque
+la cadena de resumen falló y el descarte no dejó copia): antes de descartar
+el rango medio SIN resumen, su contenido completo se vuelca a un archivo en
+disco (``dump_dir``; default el cwd del momento) y el marker le dice al
+agente exactamente dónde leerlo. El hilo sobrevive aunque el modelo muera.
 """
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from tlamati.context.budget import Budget
@@ -127,6 +135,7 @@ class CompactionReport:
     head_end: int = -1  # inicio del rango reemplazado (exclusive head anchor)
     tail_start: int = -1  # fin del rango reemplazado (inicio de la cola reciente)
     summary_text: str | None = None  # contenido COMPLETO del mensaje insertado
+    dump_path: str | None = None  # EMERGENCY DUMP: archivo con el rango descartado
 
 
 @runtime_checkable
@@ -274,6 +283,42 @@ def _window_drop_message(dropped: int) -> Message:
     )
 
 
+def _window_drop_message_with_dump(dropped: int, dump_path: str) -> Message:
+    """Emergency marker when the dropped range WAS saved to disk: the thread
+    is recoverable, and the agent is TOLD so before continuing the task."""
+    return Message(
+        role="user",
+        content=(
+            f"[COMPACTACIÓN DE EMERGENCIA] El resumen con modelo falló y el "
+            f"presupuesto estaba excedido: se descartaron {dropped} mensajes "
+            "antiguos de la ventana PERO su contenido completo quedó volcado en:\n"
+            f"    {dump_path}\n"
+            "ANTES de continuar la tarea, LEE ese archivo con read_file y "
+            "reconstruye: objetivo, último resultado, datos duros (rutas, "
+            "números, IDs) y siguiente acción. NO improvises sobre lo perdido."
+        ),
+    )
+
+
+def _dump_transcript(middle: Sequence[Message]) -> str:
+    """Full-fidelity render of the dropped range for the emergency dump.
+
+    Unlike render_for_summary (500-char cap per tool result — tuned for a
+    model that will condense it), the dump must preserve EVERYTHING that was
+    in the window: it is the only surviving copy."""
+    lines: list[str] = []
+    for m in middle:
+        if m.role == "tool" and m.tool_result is not None:
+            lines.append(f"[tool_result {m.tool_result.tool_call_id}]\n{m.tool_result.content}")
+        elif m.tool_calls:
+            calls = "\n".join(f"  {tc.name}({tc.raw_arguments})" for tc in m.tool_calls)
+            lines.append(f"[assistant] {m.content}\n[calls]\n{calls}")
+        else:
+            imgs = "".join(f" {im.marker()}" for im in m.images)
+            lines.append(f"[{m.role}] {m.content}{imgs}")
+    return "\n\n".join(lines)
+
+
 class Compactor:
     """One compaction pass over the history SUFFIX (golden rule above).
 
@@ -281,15 +326,46 @@ class Compactor:
     - budget status "warn"     → M2 microcompaction only (free, no model call).
     - budget status "exceeded" → M2 + summary (or honest window drop if the
       whole cheap-model chain fails — a fresh window beats a dead loop).
+
+    EMERGENCY DUMP: when the summary chain fails and we must drop the middle,
+    the dropped range is first written to disk under ``dump_dir`` (default:
+    cwd at compaction time). The marker then points the agent at the file, so
+    a dead summarizer model costs latency, not the task's thread.
     """
 
     def __init__(
         self,
         config: CompactionConfig | None = None,
         summarizer: Summarizer | None = None,
+        dump_dir: str | Path | None = None,
     ) -> None:
         self.config = config or CompactionConfig()
         self.summarizer = summarizer
+        self.dump_dir = Path(dump_dir) if dump_dir is not None else None
+
+    def _emergency_dump(self, middle: Sequence[Message]) -> str | None:
+        """Write the dropped range to disk; return the path, or None on any
+        failure (fail-soft: a broken dump must never crash the compaction —
+        we still degrade to the honest no-dump marker)."""
+        try:
+            base = self.dump_dir if self.dump_dir is not None else Path.cwd()
+            base.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            path = base / f"TLAMATI_COMPACT_DUMP_{ts}.md"
+            n = 1
+            while path.exists():  # nunca pisar un dump anterior
+                path = base / f"TLAMATI_COMPACT_DUMP_{ts}_{n}.md"
+                n += 1
+            header = (
+                "# TLAMATI COMPACT DUMP — transcripción íntegra del rango "
+                "descartado por compactación de emergencia\n"
+                f"Fecha: {ts} · Mensajes: {len(middle)}\n"
+                "---\n\n"
+            )
+            path.write_text(header + _dump_transcript(middle), encoding="utf-8")
+            return str(path)
+        except OSError:
+            return None
 
     async def compact(
         self,
@@ -328,11 +404,23 @@ class Compactor:
                 transcript = render_for_summary(middle)
                 summary, usage = await self.summarizer.summarize(transcript)
                 report = replace(report, usage=report.usage + usage)
+                dump_path: str | None = None
                 if summary is not None:
                     marker_msg = _summary_message(summary)
                 else:
-                    # Honest degradation: window drop with a loud marker.
-                    marker_msg = _window_drop_message(len(middle))
+                    # Honest degradation: window drop with a loud marker — but
+                    # FIRST dump the doomed range to disk (10-dic incident:
+                    # 63 messages died here with no copy left). Dump from the
+                    # ORIGINAL history, not the microcompacted copy: M2 may
+                    # have already cleared old tool results, and the emergency
+                    # dump wants maximum fidelity (indices are valid in both —
+                    # microcompact preserves positions). Fail-soft: if the
+                    # dump itself fails, we still drop honestly.
+                    dump_path = self._emergency_dump(history[head_end:tail_start])
+                    if dump_path is not None:
+                        marker_msg = _window_drop_message_with_dump(len(middle), dump_path)
+                    else:
+                        marker_msg = _window_drop_message(len(middle))
                     report = replace(report, summary_failed=True)
                 new_history = [
                     *new_history[:head_end],
@@ -348,6 +436,7 @@ class Compactor:
                     head_end=head_end,
                     tail_start=tail_start,
                     summary_text=marker_msg.content,
+                    dump_path=dump_path,
                 )
 
         if cleared == 0 and summarized == 0:

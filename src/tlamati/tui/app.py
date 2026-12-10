@@ -1205,10 +1205,16 @@ class TlamatiApp(App[None]):
             self._turn_md = None
             self._turn_text = []
         elif kind == "compaction":
+            extra = ""
+            if data.get("summary_failed"):
+                if data.get("dump_path"):
+                    extra = f" (resumen FALLÓ → dump en {data['dump_path']})"
+                else:
+                    extra = " (resumen FALLÓ: ventana nueva)"
             self._note(
                 f"[compaction] micro={data['microcompacted']} "
                 f"resumidos={data['summarized']} tokens "
-                f"{data['tokens_before']}→{data['tokens_after']}"
+                f"{data['tokens_before']}→{data['tokens_after']}{extra}"
             )
         elif kind == "quasi_stall_warning":
             # T1: el aviso SOFT ya va inyectado al modelo; aquí solo la línea
