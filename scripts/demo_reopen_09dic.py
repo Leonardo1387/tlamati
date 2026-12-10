@@ -16,19 +16,24 @@ import sys
 import tempfile
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
-from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from tlamati.context.budget import Budget
 from tlamati.core.loop import run_loop
 from tlamati.core.messages import (
-    Event, Message, MessageEnd, TextDelta, ToolCallArgsDelta, ToolCallStart, Usage,
+    Event,
+    Message,
+    MessageEnd,
+    TextDelta,
+    ToolCallArgsDelta,
+    ToolCallStart,
+    Usage,
 )
 from tlamati.memory.session_close import close_session
 from tlamati.memory.skill_author import make_skill_authoring_tools, user_skill_root
-from tlamati.memory.skills import SkillLibrary, default_skill_roots
 from tlamati.memory.skill_triggers import SkillTriggerInjector
+from tlamati.memory.skills import SkillLibrary, default_skill_roots
 from tlamati.providers.base import ToolSpec
 from tlamati.tools.registry import Registry
 
@@ -57,7 +62,8 @@ class FakeProvider:
                     "MIs por slot (el swap pierde overrides), scale 100->1."
                 ),
             })],
-            [("text", "Listo: parcheé la skill ORIGINAL fix-cuadro-ryders con la receta del experto.")],
+            [("text", "Listo: parcheé la skill ORIGINAL fix-cuadro-ryders "
+                      "con la receta del experto.")],
         ]
 
     async def stream(
@@ -167,16 +173,17 @@ async def main() -> None:
     names = [s.name for s in lib.catalog()]
     assert names == ["fix-cuadro-ryders"], f"paralelas inesperadas: {names}"
 
-    # evidencia al vault
-    out = Path.home() / "code" / "tlamati-vault" / "evidencia" / "fix-unverified-reopen-09dic"
-    # Path.home fue parcheado → usar ruta real
-    out = Path("/home/leoncio13_/code/tlamati-vault/evidencia/fix-unverified-reopen-09dic")
+    # evidencia de la demo (transcript + SKILL.md antes/después) en el tmp de la corrida
+    out = tmp / "evidencia"
     out.mkdir(parents=True, exist_ok=True)
     (out / "SKILL_antes.md").write_text(before, encoding="utf-8")
     (out / "SKILL_despues.md").write_text(after, encoding="utf-8")
     transcript = "\n\n".join(
         f"[{m.role}] {m.content or ''}"
-        + "".join(f"\n  tool_call: {tc.name} {json.dumps(tc.arguments, ensure_ascii=False)[:300]}" for tc in m.tool_calls)
+        + "".join(
+            f"\n  tool_call: {tc.name} {json.dumps(tc.arguments, ensure_ascii=False)[:300]}"
+            for tc in m.tool_calls
+        )
         for m in result.history
     )
     (out / "transcript.txt").write_text(transcript, encoding="utf-8")
