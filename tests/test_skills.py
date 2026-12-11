@@ -281,3 +281,166 @@ class TestRootsAndHermesCompat:
         sk: Skill | None = lib.get("hermes-style")
         assert sk is not None
         assert "Formato real" in sk.description
+
+
+class TestResolveRelevant:
+    """T1 (handoff 11-dic): auto-carga al arranque — el harness decide."""
+
+    def test_matches_by_name_token(self, lib_root: Path) -> None:
+        _make_skill(lib_root, "blender-game-art", desc="Low-poly assets para juegos")
+        _make_skill(lib_root, "deploy", desc="Despliegue a producción")
+        lib = SkillLibrary([lib_root])
+        hits = lib.resolve_relevant("necesito modelar en blender")
+        assert [s.name for s in hits] == ["blender-game-art"]
+
+    def test_matches_by_description(self, lib_root: Path) -> None:
+        _make_skill(lib_root, "prod-ops", desc="Despliegue a producción con docker")
+        lib = SkillLibrary([lib_root])
+        hits = lib.resolve_relevant("quiero un despliegue docker")
+        assert [s.name for s in hits] == ["prod-ops"]
+
+    def test_top_limit_and_order(self, lib_root: Path) -> None:
+        _make_skill(lib_root, "unreal-a", desc="unreal engine nivel uno")
+        _make_skill(lib_root, "unreal-b", desc="unreal engine nivel dos")
+        _make_skill(lib_root, "unreal-c", desc="unreal engine nivel tres")
+        _make_skill(lib_root, "unreal-d", desc="unreal engine nivel cuatro")
+        lib = SkillLibrary([lib_root])
+        hits = lib.resolve_relevant("unreal engine", limit=3)
+        assert len(hits) == 3
+        # límite respeta el orden determinístico (categoría, nombre)
+        assert [s.name for s in hits] == ["unreal-a", "unreal-b", "unreal-c"]
+
+    def test_empty_query_no_hits(self, lib_root: Path) -> None:
+        _make_skill(lib_root, "deploy", desc="despliegue producción")
+        lib = SkillLibrary([lib_root])
+        assert lib.resolve_relevant("") == []
+        # solo stopwords → sin tokens discriminantes → sin hits
+        assert lib.resolve_relevant("que para con una") == []
+
+    def test_skip_excludes_workspace_skills(self, lib_root: Path) -> None:
+        _make_skill(lib_root, "unreal-a", desc="unreal engine")
+        _make_skill(lib_root, "unreal-b", desc="unreal engine")
+        lib = SkillLibrary([lib_root])
+        hits = lib.resolve_relevant("unreal engine", skip=["unreal-a"])
+        assert [s.name for s in hits] == ["unreal-b"]
+
+    def test_excludes_disable_model_invocation(self, lib_root: Path) -> None:
+        d = lib_root / "secreta"
+        d.mkdir()
+        (d / "SKILL.md").write_text(
+            "---\nname: secreta\ndescription: unreal engine privada\n"
+            "disable-model-invocation: true\n---\n\n# Cuerpo\n",
+            encoding="utf-8",
+        )
+        lib = SkillLibrary([lib_root])
+        assert lib.resolve_relevant("unreal engine") == []
+
+
+class TestDisableModelInvocation:
+    """T2 (handoff 11-dic): frontmatter disable-model-invocation."""
+
+    def _make_flagged(self, lib_root: Path, name: str, flag: str) -> Skill | None:
+        d = lib_root / name
+        d.mkdir()
+        (d / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: skill de prueba\n{flag}\n---\n\n# Cuerpo\n",
+            encoding="utf-8",
+        )
+        return parse_skill(d / "SKILL.md")
+
+    def test_parse_hyphen_form_bool(self, lib_root: Path) -> None:
+        sk = self._make_flagged(lib_root, "a", "disable-model-invocation: true")
+        assert sk is not None and sk.disable_model_invocation is True
+        assert "disable-model-invocation" not in sk.fm_extra  # clave consumida
+
+    def test_parse_underscore_form_string(self, lib_root: Path) -> None:
+        sk = self._make_flagged(lib_root, "b", 'disable_model_invocation: "true"')
+        assert sk is not None and sk.disable_model_invocation is True
+
+    def test_parse_string_false(self, lib_root: Path) -> None:
+        sk = self._make_flagged(lib_root, "c", "disable-model-invocation: false")
+        assert sk is not None and sk.disable_model_invocation is False
+
+    def test_default_false(self, lib_root: Path) -> None:
+        d = _make_skill(lib_root, "normal")
+        sk = parse_skill(d / "SKILL.md")
+        assert sk is not None and sk.disable_model_invocation is False
+
+    async def test_skill_view_rejects_flagged(self, lib_root: Path) -> None:
+        self._make_flagged(lib_root, "restringida", "disable-model-invocation: true")
+        lib = SkillLibrary([lib_root])
+        view = next(t for t in make_skill_tools(lib) if t.name == "skill_view")
+        out = await view.run({"name": "restringida"})
+        assert out.startswith("ERROR")
+        assert "disable-model-invocation" in out
+        assert "Cuerpo" not in out  # el contenido NO se filtra
+
+    def test_catalog_marks_user_only(self, lib_root: Path) -> None:
+        self._make_flagged(lib_root, "restringida", "disable-model-invocation: true")
+        _make_skill(lib_root, "libre")
+        lib = SkillLibrary([lib_root])
+        text = lib.catalog_text()
+        line = next(l for l in text.splitlines() if "restringida" in l)
+        assert "(solo usuario)" in line
+        libre_line = next(l for l in text.splitlines() if "libre" in l)
+        assert "(solo usuario)" not in libre_line
+
+    async def test_skill_list_keeps_catalog_visible(self, lib_root: Path) -> None:
+        """La skill restringida SÍ aparece en skill_list (transparencia)."""
+        self._make_flagged(lib_root, "restringida", "disable-model-invocation: true")
+        lib = SkillLibrary([lib_root])
+        lst = next(t for t in make_skill_tools(lib) if t.name == "skill_list")
+        out = await lst.run({})
+        assert "restringida" in out
+
+
+class TestSkillsWithoutTriggers:
+    """T3 (handoff 11-dic): aviso de skills sin triggers declarados."""
+
+    def test_lists_only_triggerless(self, lib_root: Path) -> None:
+        _make_skill(lib_root, "sin-triggers")
+        d = lib_root / "con-triggers"
+        d.mkdir()
+        (d / "SKILL.md").write_text(
+            "---\nname: con-triggers\ndescription: x\ntriggers: [unreal, blender]\n"
+            "---\n\n# Cuerpo\n",
+            encoding="utf-8",
+        )
+        lib = SkillLibrary([lib_root])
+        assert lib.skills_without_triggers() == ["sin-triggers"]
+
+
+class TestDominiosRoot:
+    """Parte 3 (handoff 11-dic): raíz dominios/ en default_skill_roots."""
+
+    def test_dominios_root_in_defaults(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_home = tmp_path / "home"
+        (fake_home / ".local" / "share" / "tlamati" / "dominios").mkdir(parents=True)
+        monkeypatch.setattr(Path, "home", lambda: fake_home)
+        roots = default_skill_roots(tmp_path / "proj")
+        assert fake_home / ".local" / "share" / "tlamati" / "dominios" in roots
+        # orden: proyecto, usuario, dominios (antes de extra/hermes)
+        assert roots.index(fake_home / ".local" / "share" / "tlamati" / "dominios") == 2
+
+    def test_dominios_nested_skill_discovered(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """dominios/<dominio>/<workspace>/tareas/<skill>/SKILL.md es nivel 4
+        bajo la raíz → el glob */*/SKILL.md NO lo cubre; el scanner debe
+        encontrarlo igual (handoff Parte 3, estructura de carpetas)."""
+        fake_home = tmp_path / "home"
+        skill_dir = (
+            fake_home / ".local" / "share" / "tlamati" / "dominios"
+            / "archviz" / "recorrido-1p" / "tareas" / "modelado-cascaron"
+        )
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: modelado-cascaron\ndescription: Modelado de cascarón\n"
+            "---\n\n# Cuerpo\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(Path, "home", lambda: fake_home)
+        lib = SkillLibrary([fake_home / ".local" / "share" / "tlamati" / "dominios"])
+        assert lib.get("modelado-cascaron") is not None

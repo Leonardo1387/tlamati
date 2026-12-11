@@ -72,23 +72,28 @@ DEFAULT_COMPACTABLE_TOOLS: frozenset[str] = frozenset(
 
 SUMMARY_SYSTEM = (
     "Eres el mecanismo de handoff de contexto de un agente de terminal. El "
-    "agente que lee tu resumen NO tiene acceso a la conversación cruda: debe "
-    "continuar el trabajo SOLO con tu texto. Resume la conversación parcial "
-    "preservando TODO lo accionable, en este orden:\n"
-    "1. OBJETIVO: qué se está pidiendo y en qué fase (P0/P1...) se está.\n"
-    "2. ESTADO: qué quedó HECHO y VERIFICADO (con la evidencia: rutas, "
-    "comandos, resultados numéricos) y qué quedó ABIERTO.\n"
+    "agente que lee tu handoff NO tiene acceso a la conversación cruda: debe "
+    "continuar el trabajo SOLO con tu texto. Genera un HANDOFF con estas "
+    "secciones EXACTAS, en este orden:\n"
+    "1. OBJETIVO GENERAL: qué se está construyendo, para qué cliente/"
+    "proyecto, fase actual.\n"
+    "2. ESTADO: qué quedó HECHO y VERIFICADO (rutas, comandos, resultados) "
+    "y qué quedó ABIERTO.\n"
     "3. DATOS DUROS: medidas, números, nombres de assets/archivos, rutas "
-    "exactas, IDs de sesión, valores de config — cárgalos literales, NO los "
-    "parafrasees (parafrasear una medida la destruye).\n"
+    "exactas, IDs de sesión, valores de config — LITERALES, NUNCA "
+    "parafraseados (parafrasear una medida la destruye).\n"
     "4. HIPÓTESIS REFUTADAS: qué se intentó y NO funcionó, y por qué (el "
     "agente no debe repetir esos caminos).\n"
     "5. REGLAS VIGENTES: instrucciones del usuario dadas a mitad de corrida "
     "(tono, restricciones, aprobaciones amplias) que siguen aplicando.\n"
-    "6. SIGUIENTE ACCIÓN CONCRETA: el próximo comando o archivo exacto.\n"
-    "Sé denso y factual; sin saludos ni relleno. Extensión objetivo: 1200-1500 "
-    "palabras; prioriza conservar los puntos 3 y 4 aunque recortes los "
-    "demás. Si un dato no lo sabes, omítelo; NUNCA lo inventes."
+    "6. SIGUIENTE ACCIÓN CONCRETA: el próximo comando o archivo exacto a "
+    "editar.\n"
+    "7. SKILLS ACTIVAS: qué skills están cargadas y por qué.\n"
+    "Sé denso y factual; sin saludos ni relleno. Extensión objetivo: "
+    "1500-2000 palabras; prioriza conservar los puntos 3 y 4 aunque "
+    "recortes los demás. Si un dato no lo sabes, omítelo; NUNCA lo "
+    "inventes. Los números y rutas deben ser COPIADOS literalmente de la "
+    "transcripción."
 )
 
 
@@ -137,6 +142,10 @@ class CompactionReport:
     tail_start: int = -1  # fin del rango reemplazado (inicio de la cola reciente)
     summary_text: str | None = None  # contenido COMPLETO del mensaje insertado
     dump_path: str | None = None  # EMERGENCY DUMP: archivo con el rango descartado
+    # Parte 2 (handoff 11-dic): el handoff estructurado se guarda SIEMPRE que
+    # el resumen tiene éxito (no solo en emergencia) — copia durable en disco
+    # del mismo texto que viaja en el marker.
+    handoff_path: str | None = None
 
 
 @runtime_checkable
@@ -280,15 +289,19 @@ def render_for_summary(messages: Sequence[Message], max_chars_per_result: int = 
     return "\n".join(lines)
 
 
-def _summary_message(summary: str) -> Message:
+def _summary_message(summary: str, handoff_path: str | None = None) -> Message:
     """The summary enters as ONE user message with a loud marker. This is the
     sanctioned exception to 'no synthetic user messages' (it IS the explicit
     compaction, hermes AGENTS.md), and it lands at a message boundary — never
-    mid-stream; the loop calls compaction only between turns."""
-    return Message(
-        role="user",
-        content=("[CONTEXTO COMPACTADO — resumen de los mensajes anteriores] " + summary),
-    )
+    mid-stream; the loop calls compaction only between turns.
+
+    Parte 2 (handoff 11-dic): el marker anuncia el formato HANDOFF y, si el
+    handoff se guardó en disco, apunta al archivo — el agente puede re-leerlo
+    si el propio marker queda compactado más adelante."""
+    content = "[CONTEXTO COMPACTADO — HANDOFF generado]\n\n" + summary
+    if handoff_path:
+        content += f"\n\nEl handoff completo también está en: {handoff_path}"
+    return Message(role="user", content=content)
 
 
 def _window_drop_message(dropped: int) -> Message:
@@ -369,11 +382,14 @@ class Compactor:
         summarizer: Summarizer | None = None,
         dump_dir: str | Path | None = None,
         sticky_block: str = "",
+        handoff_dir: str | Path | None = None,
     ) -> None:
         self.config = config or CompactionConfig()
         self.summarizer = summarizer
         self.dump_dir = Path(dump_dir) if dump_dir is not None else None
         self.sticky_block = sticky_block
+        # Parte 2: base para .tlamati/HANDOFF_*.md. None → dump_dir o cwd.
+        self.handoff_dir = Path(handoff_dir) if handoff_dir is not None else None
 
     def _emergency_dump(self, middle: Sequence[Message]) -> str | None:
         """Write the dropped range to disk; return the path, or None on any
@@ -395,6 +411,37 @@ class Compactor:
                 "---\n\n"
             )
             path.write_text(header + _dump_transcript(middle), encoding="utf-8")
+            return str(path)
+        except OSError:
+            return None
+
+    def _save_handoff(self, handoff: str) -> str | None:
+        """Parte 2 (handoff 11-dic): el handoff estructurado se guarda SIEMPRE
+        que el resumen tiene éxito — no solo en emergencia. Base dir:
+        ``handoff_dir`` explícito, o ``dump_dir``, o cwd; dentro, la carpeta
+        ``.tlamati/`` del proyecto. Fail-soft idéntico al emergency dump: si
+        el disco falla, la compactación sigue con el marker inline (el agente
+        ya tiene el texto en contexto; el archivo es la copia durable)."""
+        try:
+            base = (
+                self.handoff_dir
+                if self.handoff_dir is not None
+                else (self.dump_dir if self.dump_dir is not None else Path.cwd())
+            )
+            base = base / ".tlamati"
+            base.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%Y%m%d_%H%M%S")
+            path = base / f"HANDOFF_{ts}.md"
+            n = 1
+            while path.exists():  # nunca pisar un handoff anterior
+                path = base / f"HANDOFF_{ts}_{n}.md"
+                n += 1
+            header = (
+                "# TLAMATI HANDOFF INTRA-SESIÓN (compactación)\n"
+                f"Fecha: {ts}\n"
+                "---\n\n"
+            )
+            path.write_text(header + handoff, encoding="utf-8")
             return str(path)
         except OSError:
             return None
@@ -437,8 +484,14 @@ class Compactor:
                 summary, usage = await self.summarizer.summarize(transcript)
                 report = replace(report, usage=report.usage + usage)
                 dump_path: str | None = None
+                handoff_path: str | None = None
                 if summary is not None:
-                    marker_msg = _summary_message(summary)
+                    # Parte 2: copia durable del handoff en
+                    # <base>/.tlamati/HANDOFF_<ts>.md — SIEMPRE que el
+                    # resumen tiene éxito (fail-soft: sin disco el marker
+                    # inline sigue llevando el texto completo).
+                    handoff_path = self._save_handoff(summary)
+                    marker_msg = _summary_message(summary, handoff_path)
                 else:
                     # Honest degradation: window drop with a loud marker — but
                     # FIRST dump the doomed range to disk (10-dic incident:
@@ -475,6 +528,7 @@ class Compactor:
                     tail_start=tail_start,
                     summary_text=marker_msg.content,
                     dump_path=dump_path,
+                    handoff_path=handoff_path,
                 )
 
         if cleared == 0 and summarized == 0:

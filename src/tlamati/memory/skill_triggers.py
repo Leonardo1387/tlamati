@@ -175,6 +175,8 @@ class SkillTriggerInjector:
             sk = self._library.get(name)
             if sk is None:
                 continue
+            if sk.disable_model_invocation:
+                continue  # T2: ni el workspace puede forzar una skill del humano
             d = distill(sk)
             if not d:
                 continue
@@ -304,11 +306,18 @@ class SkillTriggerInjector:
     # ------------------------------------------------------------- interno
     def _build_specs(self) -> list[TriggerSpec]:
         """Snapshot perezoso de la librería (la librería no muta en corrida;
-        C7 authoring escribe en disco pero el rescan es explícito)."""
+        C7 authoring escribe en disco pero el rescan es explícito).
+
+        T2 (handoff 11-dic): las skills con disable-model-invocation quedan
+        FUERA del matcher — un trigger jamás puede disparar una skill que el
+        humano reservó para sí (el destilado no se inyecta ni por tool ni por
+        mensaje de usuario)."""
         if self._specs is None:
             specs: list[TriggerSpec] = []
             assert self._library is not None
             for sk in self._library.catalog():
+                if sk.disable_model_invocation:
+                    continue  # T2: invocación exclusiva del humano
                 triggers = skill_triggers(sk)
                 if not triggers:
                     continue  # skill sin triggers = silencio (nunca detona)

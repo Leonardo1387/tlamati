@@ -50,7 +50,12 @@ from tlamati.memory.skill_author import (
     make_skill_authoring_tools,
     user_skill_root,
 )
-from tlamati.memory.skills import SkillLibrary, default_skill_roots, make_skill_tools
+from tlamati.memory.skills import (
+    MAX_BODY_CHARS,
+    SkillLibrary,
+    default_skill_roots,
+    make_skill_tools,
+)
 from tlamati.memory.store import MemoryStore, default_memory_dir, seed_if_empty
 from tlamati.memory.tools import make_memory_tools
 from tlamati.plan.mode import PLAN_MODE_PROMPT, PlanState
@@ -882,6 +887,47 @@ async def _run_headless(args: argparse.Namespace) -> int:
             skill_trigger = SkillTriggerInjector(library)
             if ws_skills:
                 system_prompt += skill_trigger.preload(list(ws_skills))
+            # T1 (handoff 11-dic): AUTO-CARGA — el harness decide cuáles skills
+            # son relevantes para el prompt inicial y las inyecta COMPLETAS,
+            # sin depender de que el modelo llame skill_view (Qwen no lo hace:
+            # medido 26/57 sesiones). Cuerpo completo (no destilado): la skill
+            # es el procedimiento entero. Las del workspace ya entraron por
+            # preload (skip evita duplicar). Estable por corrida: misma
+            # librería + mismo prompt = mismo prefijo (cache sagrada intacta).
+            # NO reemplaza al TriggerInjector (pitfall #3): esto es para el
+            # arranque; el trigger sigue para skills relevantes a mitad de sesión.
+            if args.prompt:
+                auto_skills = library.resolve_relevant(
+                    args.prompt, limit=3, skip=ws_skills or ()
+                )
+                for sk in auto_skills:
+                    try:
+                        body = sk.path.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue  # fail-soft: skill ilegible no rompe el arranque
+                    system_prompt += (
+                        f"\n\n# SKILL AUTO-CARGADA (relevante para el prompt): "
+                        f"{sk.name}\n" + body[:MAX_BODY_CHARS]
+                    )
+                    skill_trigger.mark_loaded(sk.name)  # no re-disparar por trigger
+                if auto_skills:
+                    print(
+                        "[skills] auto-carga: " + ", ".join(s.name for s in auto_skills),
+                        file=sys.stderr,
+                    )
+            # T3 (handoff 11-dic): aviso de skills sin triggers declarados
+            # (solo el catálogo/auto-carga las puede descubrir). A stderr para
+            # no contaminar el stream JSON/headless. Con T1 activa es menos
+            # crítico, pero sigue siendo señal útil de authoring incompleto.
+            missing_triggers = library.skills_without_triggers()
+            if missing_triggers:
+                shown = ", ".join(missing_triggers[:8])
+                extra = f" (+{len(missing_triggers) - 8} más)" if len(missing_triggers) > 8 else ""
+                print(
+                    f"[skills] aviso: {len(missing_triggers)} skill(s) sin "
+                    f"triggers declarados: {shown}{extra}",
+                    file=sys.stderr,
+                )
             tool_list.extend(make_skill_tools(library))
             tool_list.extend(
                 make_skill_authoring_tools(

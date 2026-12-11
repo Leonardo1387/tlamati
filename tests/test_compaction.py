@@ -286,14 +286,38 @@ class TestCompactor:
         assert "TLAMATI COMPACT DUMP" in body
         assert BIG in body  # el contenido descartado sobrevive íntegro
 
-    async def test_no_dump_when_summary_succeeds(self, tmp_path: Path) -> None:
+    async def test_handoff_saved_when_summary_succeeds(self, tmp_path: Path) -> None:
+        """Parte 2 (handoff 11-dic): con resumen exitoso YA NO hay dump de
+        emergencia, pero el handoff estructurado se guarda SIEMPRE en
+        <base>/.tlamati/HANDOFF_<ts>.md y el marker apunta al archivo."""
         comp = Compactor(CFG, FakeSummarizer("RESUMEN-OK"), dump_dir=tmp_path)
-        _, report = await comp.compact(
+        out, report = await comp.compact(
             _history(6), system="s", tools=(), budget=Budget(100_000), status="exceeded"
         )
         assert report is not None and report.summary_failed is False
-        assert report.dump_path is None
-        assert list(tmp_path.iterdir()) == []  # sin ruido cuando todo salió bien
+        assert report.dump_path is None  # nada descartado: sin emergency dump
+        assert report.handoff_path is not None
+        hf = Path(report.handoff_path)
+        assert hf.exists()
+        assert ".tlamati" in str(hf)
+        body = hf.read_text(encoding="utf-8")
+        assert "RESUMEN-OK" in body
+        marker = next(m.content for m in out if m.content.startswith("[CONTEXTO COMPACTADO"))
+        assert report.handoff_path in marker  # el agente sabe DÓNDE releerlo
+
+    async def test_handoff_save_failsoft_on_unwritable_dir(self, tmp_path: Path) -> None:
+        """Si el guardado del handoff falla, la compactación NO truena: el
+        marker inline sigue llevando el texto completo (fail-soft)."""
+        blocker = tmp_path / "soy_un_archivo"
+        blocker.write_text("x", encoding="utf-8")
+        comp = Compactor(CFG, FakeSummarizer("RESUMEN-OK"), handoff_dir=blocker)
+        out, report = await comp.compact(
+            _history(6), system="s", tools=(), budget=Budget(100_000), status="exceeded"
+        )
+        assert report is not None and report.summary_failed is False
+        assert report.handoff_path is None  # disco imposible: sin copia
+        marker = next(m.content for m in out if m.content.startswith("[CONTEXTO COMPACTADO"))
+        assert "RESUMEN-OK" in marker  # el texto sobrevive inline
 
     async def test_dump_failsoft_on_unwritable_dir(self, tmp_path: Path) -> None:
         """Si el dump mismo falla (dir imposible), la compactación NO truena:

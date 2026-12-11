@@ -76,7 +76,7 @@ class TestSummarizerInstruction:
         # fijar piso de extensión, no solo "resume".
         assert "DATOS DUROS" in SUMMARY_SYSTEM
         assert "HIPÓTESIS REFUTADAS" in SUMMARY_SYSTEM
-        assert "1200-1500" in SUMMARY_SYSTEM
+        assert "1500-2000" in SUMMARY_SYSTEM
 
 
 class _BigBudgetProvider:

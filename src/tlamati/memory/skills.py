@@ -36,6 +36,35 @@ MAX_BODY_CHARS = 100_000  # honest truncation at the spout (M1 rule)
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 
+# T1 (handoff 11-dic, auto-carga): tokenización determinística para
+# resolve_relevant — sin NLP, sin embeddings, sin dependencias nuevas.
+_TOKEN_RE = re.compile(r"[a-z0-9_]{3,}")
+
+# Palabras que aparecen en casi cualquier prompt y no discriminan skills.
+# (Las de <3 chars ya caen por la longitud mínima del tokenizador.)
+_STOPWORDS = frozenset(
+    {
+        "los", "las", "del", "una", "uno", "unos", "unas", "por", "para",
+        "con", "sin", "como", "que", "este", "esta", "esto", "ese", "esa",
+        "eso", "hay", "son", "los", "sus", "pero", "mas", "más", "muy",
+        "todo", "toda", "todos", "todas", "cuando", "donde", "cómo",
+        "hacer", "hace", "haga", "quiero", "necesito", "puedes", "puede",
+        "favor", "gracias", "entonces", "luego", "despues", "después",
+        "sobre", "entre", "hasta", "desde", "donde", "the", "and", "for",
+        "with", "this", "that", "from", "into", "are", "was", "were",
+        "use", "using", "please", "what", "how", "why", "skill", "skills",
+        "tlamati",
+    }
+)
+
+
+def _tokenize(text: str) -> frozenset[str]:
+    """Tokens de matching: lowercase, ≥3 chars, sin stopwords. Determinístico
+    (frozenset) — resolve_relevant no puede variar entre llamadas iguales."""
+    return frozenset(
+        t for t in _TOKEN_RE.findall(text.lower()) if t not in _STOPWORDS
+    )
+
 
 @dataclass(frozen=True)
 class Skill:
@@ -45,6 +74,11 @@ class Skill:
     category: str = ""
     # frontmatter status (C8 judge + Pieza A): "" | unverified | candidate | retired
     status: str = ""
+    # T2 (handoff 11-dic): disable-model-invocation en frontmatter. True =
+    # la skill SÍ aparece en el catálogo pero SOLO el humano puede invocarla;
+    # el modelo no puede cargarla con skill_view ni por trigger ni por
+    # auto-carga (resolve_relevant la excluye).
+    disable_model_invocation: bool = False
     provenance: dict[str, Any] = field(default_factory=dict)  # extra keys, preserved
     fm_extra: dict[str, Any] = field(default_factory=dict)
 
@@ -85,14 +119,26 @@ def parse_skill(skill_md: Path, category: str = "") -> Skill | None:
     if not name or not desc:
         return None
     prov = fm.get("provenance")
+    # T2: acepta "disable-model-invocation" (forma canónica hermes/CC) o
+    # "disable_model_invocation"; bool YAML nativo o string "true"/"false".
+    raw_dmi = fm.get("disable-model-invocation")
+    if raw_dmi is None:
+        raw_dmi = fm.get("disable_model_invocation")
+    if isinstance(raw_dmi, str):
+        raw_dmi = raw_dmi.strip().lower() == "true"
     return Skill(
         name=name,
         description=desc,
         path=skill_md,
         category=category,
         status=str(fm.get("status", "")).strip(),
+        disable_model_invocation=bool(raw_dmi),
         provenance=prov if isinstance(prov, dict) else {},
-        fm_extra={k: v for k, v in fm.items() if k not in ("name", "description", "status")},
+        fm_extra={
+            k: v
+            for k, v in fm.items()
+            if k not in ("name", "description", "status", "disable-model-invocation")
+        },
     )
 
 
@@ -106,10 +152,23 @@ class SkillLibrary:
 
     def rescan(self) -> None:
         skills: dict[str, Skill] = {}
+        # Profundidades 1-4 bajo cada raíz: 1-2 = skills planas y por
+        # categoría (hermes/usuario/proyecto); 3-4 = skills de dominios (C9,
+        # handoff 11-dic): dominios/<dominio>/<workspace>/[tareas/]<skill>/.
+        # Cada nivel con sorted() → orden determinístico (prefijo cacheable).
+        patterns = (
+            "*/SKILL.md",
+            "*/*/SKILL.md",
+            "*/*/*/SKILL.md",
+            "*/*/*/*/SKILL.md",
+        )
         for root in self.roots:
             if not root.is_dir():
                 continue
-            for skill_md in sorted(root.glob("*/SKILL.md")) + sorted(root.glob("*/*/SKILL.md")):
+            found: list[Path] = []
+            for pat in patterns:
+                found.extend(sorted(root.glob(pat)))
+            for skill_md in found:
                 # hidden dirs (.archive/ in hermes = retired skills) are skipped
                 rel = skill_md.parent.relative_to(root)
                 if any(part.startswith(".") for part in rel.parts):
@@ -171,6 +230,55 @@ class SkillLibrary:
                 out.append(canonical)
         return out[:limit]
 
+    def resolve_relevant(
+        self,
+        query: str,
+        limit: int = 3,
+        skip: Collection[str] | None = None,
+    ) -> list[Skill]:
+        """T1 (handoff 11-dic): auto-carga al arranque — el HARNESS decide.
+
+        Tokeniza la query del usuario y puntúa cada skill por intersección de
+        tokens con su nombre + descripción (los tokens del nombre pesan doble:
+        si el prompt menciona la skill por su nombre, siempre gana). Sin NLP,
+        sin embeddings, sin dependencias nuevas.
+
+        Reglas:
+        - Skills con ``disable_model_invocation`` quedan EXCLUIDAS (T2): la
+          auto-carga es una invocación del harness en nombre del modelo.
+        - ``skip``: nombres que ya entran por otra vía (skills del workspace
+          activo, preload C6) — no duplicar cuerpos en el prefijo.
+        - Score 0 = no relevante. Devuelve top-``limit`` ordenadas por
+          (-score, categoría, nombre) — determinístico para una misma
+          librería+query (prefijo cacheable byte-estable, regla research/03).
+        """
+        q_tokens = _tokenize(query)
+        if not q_tokens:
+            return []
+        skipped = {n.lower() for n in skip} if skip else frozenset()
+        scored: list[tuple[int, Skill]] = []
+        for sk in self.catalog():
+            if sk.disable_model_invocation:
+                continue
+            if sk.name.lower() in skipped:
+                continue
+            name_tokens = _tokenize(sk.name.replace("-", " "))
+            desc_tokens = _tokenize(sk.description)
+            score = 2 * len(q_tokens & name_tokens) + len(q_tokens & desc_tokens)
+            if score > 0:
+                scored.append((score, sk))
+        scored.sort(key=lambda t: (-t[0], t[1].category, t[1].name))
+        return [sk for _score, sk in scored[:limit]]
+
+    def skills_without_triggers(self) -> list[str]:
+        """T3 (handoff 11-dic): skills sin ``triggers:`` declarados — solo
+        el catálogo (o la auto-carga T1) las puede descubrir. Orden de
+        catálogo (determinístico). Import tardío: skill_triggers importa
+        skills (ciclo)."""
+        from tlamati.memory.skill_triggers import skill_triggers
+
+        return [s.name for s in self.catalog() if not skill_triggers(s)]
+
     def catalog_text(self, only: Collection[str] | None = None) -> str:
         """The block injected into the system prompt. Stable order → the
         cacheable prefix only changes when the library changes. `only` (C6
@@ -190,6 +298,9 @@ class SkillLibrary:
                 mark = " (candidate)"
             elif s.status == "unverified":
                 mark = " (unverified)"
+            # T2: el humano ve cuáles son de invocación exclusiva del usuario.
+            if s.disable_model_invocation:
+                mark += " (solo usuario)"
             lines.append(f"- {prefix}{s.name}: {s.description}{mark}")
         return "\n".join(lines)
 
@@ -219,6 +330,18 @@ def make_skill_tools(library: SkillLibrary) -> list[Tool]:
                     "config skills.extra_dirs."
                 )
             return f"ERROR: skill {name!r} no existe.{hint} Disponibles: {known}"
+        # T2: skill de invocación exclusiva del usuario. El modelo puede VERLA
+        # en el catálogo (transparencia) pero NO cargarla: el arnés rechaza la
+        # invocación automática y se lo dice al modelo sin ambigüedad. El
+        # humano la carga pidiéndola explícitamente (flag --load-skill /
+        # pedido directo que el arnés media en el TUI).
+        if sk.disable_model_invocation:
+            return (
+                f"ERROR: la skill {sk.name!r} tiene disable-model-invocation: "
+                "solo el usuario humano puede invocarla. Informa al usuario "
+                "que existe y qué describe, y NO intentes cargarla de otra "
+                "forma."
+            )
         file_path = str(args.get("file_path", "")).strip()
         if file_path:
             target = (sk.dir / file_path).resolve()
@@ -276,8 +399,17 @@ def hermes_skill_root() -> Path:
     return Path.home() / ".hermes" / "skills"
 
 
+def dominios_skill_root() -> Path:
+    """C9 (handoff 11-dic): raíz de skills organizadas por dominio/workspace:
+    ~/.local/share/tlamati/dominios/<dominio>/<workspace>/tareas/<skill>/SKILL.md.
+    El scanner ya cubre hasta */*/SKILL.md bajo cada raíz, así que esta raíz
+    aporta los niveles extra sin tocar el glob (pitfall #2 del handoff)."""
+    return Path.home() / ".local" / "share" / "tlamati" / "dominios"
+
+
 def default_skill_roots(cwd: Path, extra: list[Path] | None = None) -> list[Path]:
-    """Project first (overrides), then user, then extra dirs, then hermes.
+    """Project first (overrides), then user, then dominios (C9), then extra
+    dirs, then hermes.
 
     E3d: ``~/.hermes/skills`` is appended ALWAYS-LAST whenever it exists
     (founder decision 19-nov, option A: zero commands — `tlamati` bare sees
@@ -286,6 +418,7 @@ def default_skill_roots(cwd: Path, extra: list[Path] | None = None) -> list[Path
     roots = [
         cwd / ".tlamati" / "skills",
         Path.home() / ".local" / "share" / "tlamati" / "skills",
+        dominios_skill_root(),
     ]
     if extra:
         roots.extend(extra)

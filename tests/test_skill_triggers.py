@@ -262,3 +262,44 @@ class TestE2EFakeMCP:
         )
         assert "SKILL DETONADA" not in res2.content
         await client.close()
+
+
+class TestDisableModelInvocationTriggers:
+    """T2 (handoff 11-dic): disable-model-invocation también silencia los
+    triggers — el destilado de una skill reservada al humano no se inyecta
+    ni por tool ni por mensaje de usuario."""
+
+    @pytest.fixture()
+    def flagged_lib(self, tmp_path: Path) -> SkillLibrary:
+        root = tmp_path / "skills"
+        d = root / "privada"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            "---\nname: privada\ndescription: skill privada de prueba\n"
+            "disable-model-invocation: true\ntriggers:\n  - unreal\n---\n\n"
+            "<!-- destilado -->\nSECRETO que no debe inyectarse.\n"
+            "<!-- /destilado -->\n",
+            encoding="utf-8",
+        )
+        return SkillLibrary([root])
+
+    def test_maybe_inject_skips_flagged(self, flagged_lib: SkillLibrary) -> None:
+        inj = SkillTriggerInjector(flagged_lib)
+        assert inj.maybe_inject("terminal", {"command": "unreal build"}) is None
+
+    def test_scan_user_message_skips_flagged(self, flagged_lib: SkillLibrary) -> None:
+        inj = SkillTriggerInjector(flagged_lib)
+        assert inj.scan_user_message("abre unreal por favor") is None
+
+    def test_preload_skips_flagged(self, flagged_lib: SkillLibrary) -> None:
+        """Aunque un workspace la cablee, el preload respeta la restricción."""
+        inj = SkillTriggerInjector(flagged_lib)
+        assert inj.preload(["privada"]) == ""
+
+
+class TestSkillsWithoutTriggersList:
+    """T3 (handoff 11-dic): skills_without_triggers alimenta el aviso del CLI."""
+
+    def test_excludes_triggered(self, lib: SkillLibrary) -> None:
+        # fixture lib: puentes-mcp (triggers), sin-triggers, con-destilado (triggers)
+        assert lib.skills_without_triggers() == ["sin-triggers"]
