@@ -86,7 +86,7 @@ SUMMARY_SYSTEM = (
     "5. REGLAS VIGENTES: instrucciones del usuario dadas a mitad de corrida "
     "(tono, restricciones, aprobaciones amplias) que siguen aplicando.\n"
     "6. SIGUIENTE ACCIÓN CONCRETA: el próximo comando o archivo exacto.\n"
-    "Sé denso y factual; sin saludos ni relleno. Extensión objetivo: 300-500 "
+    "Sé denso y factual; sin saludos ni relleno. Extensión objetivo: 1200-1500 "
     "palabras; prioriza conservar los puntos 3 y 4 aunque recortes los "
     "demás. Si un dato no lo sabes, omítelo; NUNCA lo inventes."
 )
@@ -97,21 +97,21 @@ class CompactionConfig:
     """Knobs for both M2 and summary compaction."""
 
     retain_first: int = 2  # head anchor: first user prompt + first assistant reply
-    retain_recent: int = 8  # untouchable tail (codex retain_across_windows)
+    retain_recent: int = 50  # untouchable tail (codex retain_across_windows)
     min_summary_target: int = 4  # don't summarize fewer middle messages than this
     min_chars_to_clear: int = 200  # clearing tiny outputs isn't worth the churn
     compactable_tools: frozenset[str] = DEFAULT_COMPACTABLE_TOOLS
     # s23 (fundador): disparador ABSOLUTO de resumen en tokens de contexto,
     # independiente del ratio de la ventana (95k en 128k son solo 74% — el
     # warn/hard por ratio llegaba tarde). 0 = desactivado (solo ratios).
-    summary_at_tokens: int = 95_000
+    summary_at_tokens: int = 120_000
     # s27 (auditoría dogfooding 30-nov): checkpoint de handoff cada N turnos,
     # AUNQUE el presupuesto no lo pida. Medición: la sesión 26 compactó 291
     # mensajes (seq 128→400) en 821 caracteres — el estado fino se evaporaba y
     # el fundador percibía "se pierde". El resumen periódico con instrucciones
     # (SUMMARY_INSTRUCTION) convierte la compactación en handoff incremental.
     # 90 ≈ el punto donde una corrida típica toca 95-100k tokens. 0 = off.
-    checkpoint_turns: int = 90
+    checkpoint_turns: int = 0  # desactivado: handoffs forzados ejecutaban instrucciones viejas
 
 
 @dataclass(frozen=True)

@@ -246,21 +246,21 @@ def resolve_context_window(cfg: dict[str, Any], flag_value: int | None = None) -
 
 def resolve_summary_trigger(cfg: dict[str, Any]) -> int:
     """s23: disparador absoluto de resumen en tokens — config
-    compaction.summary_at_tokens (default 95_000; 0 = solo por ratios)."""
+    compaction.summary_at_tokens (default 120_000; 0 = solo por ratios)."""
     try:
-        return int((cfg.get("compaction") or {}).get("summary_at_tokens", 95_000))
+        return int((cfg.get("compaction") or {}).get("summary_at_tokens", 120_000))
     except (TypeError, ValueError):
-        return 95_000
+        return 120_000
 
 
 def resolve_checkpoint_turns(cfg: dict[str, Any]) -> int:
     """s27: checkpoint de handoff cada N turnos — config
-    compaction.checkpoint_turns (default 90; 0 = desactivado). Medición
+    compaction.checkpoint_turns (default 0; handoffs forzados desactivados por riesgo de ejecutar instrucciones viejas). Medición
     auditoría 30-nov: s26 compactó 291 msgs de golpe en 821 chars."""
     try:
-        return int((cfg.get("compaction") or {}).get("checkpoint_turns", 90))
+        return int((cfg.get("compaction") or {}).get("checkpoint_turns", 0))
     except (TypeError, ValueError):
-        return 90
+        return 0
 
 
 def resolve_quasi_stall(cfg: dict[str, Any]) -> QuasiStallConfig | None:

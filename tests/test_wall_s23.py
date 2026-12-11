@@ -182,7 +182,7 @@ class TestSummaryAbsoluteTrigger:
             return self.text, Usage()
 
     async def test_dispara_en_ok_con_trigger_alcanzado(self) -> None:
-        h = _history(12)
+        h = _history(60)  # > retain_recent(50) + retain_first(2)
         fake = self.FakeSummarizer()
         comp = Compactor(CompactionConfig(summary_at_tokens=1), fake)
         _out, report = await comp.compact(
@@ -192,7 +192,7 @@ class TestSummaryAbsoluteTrigger:
         assert report is not None and report.summarized > 0
 
     async def test_trigger_0_comportamiento_viejo(self) -> None:
-        h = _history(12)
+        h = _history(60)  # > retain_recent(50) + retain_first(2)
         fake = self.FakeSummarizer()
         comp = Compactor(CompactionConfig(summary_at_tokens=0), fake)
         _out, _report = await comp.compact(
@@ -201,7 +201,7 @@ class TestSummaryAbsoluteTrigger:
         assert fake.calls == []  # ratio ok + trigger 0 = solo M2, como antes
 
     async def test_default_95k(self) -> None:
-        assert CompactionConfig().summary_at_tokens == 95_000
+        assert CompactionConfig().summary_at_tokens == 120_000
 
 
 class TestConfigResolvers:
@@ -216,5 +216,5 @@ class TestConfigResolvers:
         from tlamati.cli import resolve_summary_trigger
 
         assert resolve_summary_trigger({"compaction": {"summary_at_tokens": 80_000}}) == 80_000
-        assert resolve_summary_trigger({}) == 95_000
-        assert resolve_summary_trigger({"compaction": {"summary_at_tokens": "mal"}}) == 95_000
+        assert resolve_summary_trigger({}) == 120_000
+        assert resolve_summary_trigger({"compaction": {"summary_at_tokens": "mal"}}) == 120_000

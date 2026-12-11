@@ -76,7 +76,7 @@ class TestSummarizerInstruction:
         # fijar piso de extensión, no solo "resume".
         assert "DATOS DUROS" in SUMMARY_SYSTEM
         assert "HIPÓTESIS REFUTADAS" in SUMMARY_SYSTEM
-        assert "300-500" in SUMMARY_SYSTEM
+        assert "1200-1500" in SUMMARY_SYSTEM
 
 
 class _BigBudgetProvider:
@@ -200,10 +200,10 @@ class TestCheckpointTurns:
         assert fake.calls == 0
 
     def test_resolutor_config(self) -> None:
-        assert resolve_checkpoint_turns({}) == 90
+        assert resolve_checkpoint_turns({}) == 0
         assert resolve_checkpoint_turns({"compaction": {"checkpoint_turns": 40}}) == 40
         assert resolve_checkpoint_turns({"compaction": {"checkpoint_turns": "0"}}) == 0
-        assert resolve_checkpoint_turns({"compaction": {"checkpoint_turns": "nope"}}) == 90
+        assert resolve_checkpoint_turns({"compaction": {"checkpoint_turns": "nope"}}) == 0
 
 
 class TestQuasiStallFingerprint:
