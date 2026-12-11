@@ -249,7 +249,18 @@ def make_skill_authoring_tools(
 
         # ---- create ----
         if action == "create":
-            if existing is not None or sk_md.is_file():
+            # Catch-22 dogfood 10-dic: si la skill vive en una raíz read-only
+            # (hermes/extra/project), patch/edit la rechazan con "créala con
+            # create"... y create la rechazaba con "ya existe" (el catálogo ve
+            # TODAS las raíces). Skill eternamente ineditable. Fix: colisión
+            # REAL es solo en la user root; si existe en otra raíz, create la
+            # PROMUEVE — la copia nueva cae en la user root y la sombrea
+            # (first-root-wins del catálogo). No destructivo: la original
+            # queda intacta para otros consumidores (ej. el arnés hermes).
+            existing_in_user_root = existing is not None and str(
+                existing.path.parent.resolve()
+            ).startswith(str(user_root.resolve()))
+            if existing_in_user_root or sk_md.is_file():
                 where = f"{existing.path}" if existing else sk_md
                 return (
                     f"ERROR: skill {name!r} ya existe ({where}). "

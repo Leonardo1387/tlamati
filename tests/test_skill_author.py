@@ -269,3 +269,61 @@ class TestCategoryPatchEdit:
         out = await run(tools, "skill_manage", action="patch", name="legacy",
                         old_string="body", new_string="x")
         assert out.startswith("ERROR") and "solo-lectura" in out
+
+
+class TestPromoteReadOnlySkill:
+    """Catch-22 dogfood 10-dic: patch/edit rechazan una skill de raíz
+    read-only con 'créala con create'... y create la rechazaba con 'ya
+    existe' (el catálogo ve TODAS las raíces). Skill eternamente ineditable.
+    Fix: create PROMUEVE — copia nueva en la user root, la original intacta."""
+
+    @staticmethod
+    def _readonly_lib(home: Path, tmp_path: Path):
+        hd = home / ".hermes" / "skills" / "legacy"
+        hd.mkdir(parents=True)
+        (hd / "SKILL.md").write_text(
+            "---\nname: legacy\ndescription: d vieja\n---\n\nbody viejo\n",
+            encoding="utf-8",
+        )
+        roots = default_skill_roots(tmp_path / "proj", [])
+        lib = SkillLibrary(roots)
+        tools = {t.name: t for t in make_skill_authoring_tools(lib, user_skill_root(roots))}
+        return lib, tools, hd
+
+    async def test_create_promotes_readonly_skill_to_user_root(
+        self, home: Path, tmp_path: Path
+    ) -> None:
+        lib, tools, hd = self._readonly_lib(home, tmp_path)
+        assert lib.get("legacy") is not None
+        out = await run(tools, "skill_manage", action="create", name="legacy",
+                        description="d mejorada", content="body nuevo")
+        assert out.startswith("OK"), out
+        sk = lib.get("legacy")
+        # la copia nueva vive en la user root y sombrea a la read-only
+        assert sk is not None and str(sk.path).startswith(str(user_skill_root(lib.roots)))
+        assert "body nuevo" in sk.path.read_text()
+        # NO destructivo: la original sigue intacta para otros consumidores
+        assert "body viejo" in (hd / "SKILL.md").read_text()
+        # y ahora SÍ es editable (el Catch-22 murió)
+        out2 = await run(tools, "skill_manage", action="patch", name="legacy",
+                         old_string="body nuevo", new_string="body editado")
+        assert out2.startswith("OK"), out2
+
+    async def test_create_with_category_also_promotes(
+        self, home: Path, tmp_path: Path
+    ) -> None:
+        lib, tools, _ = self._readonly_lib(home, tmp_path)
+        out = await run(tools, "skill_manage", action="create", name="legacy",
+                        category="devops", description="d", content="b")
+        assert out.startswith("OK"), out
+        assert lib.get("legacy").category == "devops"
+
+    async def test_create_still_refused_when_in_user_root(self, wired) -> None:
+        """La colisión REAL (misma raíz) sigue rechazada — sin doble escritura."""
+        lib, tools = wired
+        await run(tools, "skill_manage", action="create", name="x",
+                  description="d", content="b1")
+        out = await run(tools, "skill_manage", action="create", name="x",
+                        description="d", content="b2")
+        assert "ERROR" in out and "ya existe" in out
+        assert "b2" not in lib.get("x").path.read_text()
