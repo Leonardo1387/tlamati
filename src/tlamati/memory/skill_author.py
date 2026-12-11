@@ -381,7 +381,21 @@ def make_skill_authoring_tools(
         if len(content) > MAX_SKILL_CHARS:
             return f"ERROR: contenido de {len(content)} chars sobre el límite"
         existing = library.get(name)
-        base = _skill_dir(user_root, "", name)
+        # Bug real dogfooding 12-dic: una skill con category ("creative/sk")
+        # vive en user_root/<category>/<name>, NO en user_root/<name>. La
+        # búsqueda pelada daba "raíz de solo-lectura" FALSA para skills que
+        # SÍ están en la librería de usuario. Resolver primero desde la
+        # ubicación real de la skill y validar que esté dentro de user_root.
+        if existing is not None and existing.path.is_file():
+            base = existing.path.parent
+            if not str(base.resolve()).startswith(str(user_root.resolve())):
+                return (
+                    f"ERROR: skill {name!r} vive en {base} "
+                    "(raíz de solo-lectura); los linked files solo se escriben "
+                    "en la librería de usuario"
+                )
+        else:
+            base = _skill_dir(user_root, "", name)
         if not (base / "SKILL.md").is_file():
             if existing is not None:
                 return (

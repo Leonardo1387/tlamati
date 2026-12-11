@@ -201,3 +201,32 @@ class TestPromptRule:
         assert "skill_manage" in SKILL_DISTILL_RULE
         assert "NUNCA" in SKILL_DISTILL_RULE
         assert "~/.local/share/tlamati" in SKILL_DISTILL_RULE
+
+
+class TestCategoryWriteFile:
+    """Bug real dogfooding 12-dic: skill con category vive en
+    user_root/<cat>/<name>; skill_write_file buscaba user_root/<name> y daba
+    'raíz de solo-lectura' FALSA para skills de la librería de usuario."""
+
+    async def test_write_file_into_categorized_skill(self, wired) -> None:
+        lib, tools = wired
+        await run(tools, "skill_manage", action="create", name="sk",
+                  category="creative", description="d", content="b")
+        out = await run(tools, "skill_write_file", name="sk",
+                        file_path="references/x.md", file_content="# x")
+        assert out.startswith("OK")
+        assert (lib.get("sk").dir / "references" / "x.md").is_file()
+
+    async def test_write_file_still_refuses_readonly_root(self, home: Path, tmp_path: Path) -> None:
+        hd = home / ".hermes" / "skills" / "legacy"
+        hd.mkdir(parents=True)
+        (hd / "SKILL.md").write_text(
+            "---\nname: legacy\ndescription: d\n---\n\nbody\n", encoding="utf-8"
+        )
+        roots = default_skill_roots(tmp_path / "proj", [])
+        lib = SkillLibrary(roots)
+        assert lib.get("legacy") is not None
+        tools = {t.name: t for t in make_skill_authoring_tools(lib, user_skill_root(roots))}
+        out = await run(tools, "skill_write_file", name="legacy",
+                        file_path="references/z.md", file_content="x")
+        assert out.startswith("ERROR")
