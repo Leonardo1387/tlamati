@@ -230,3 +230,42 @@ class TestCategoryWriteFile:
         out = await run(tools, "skill_write_file", name="legacy",
                         file_path="references/z.md", file_content="x")
         assert out.startswith("ERROR")
+
+
+class TestCategoryPatchEdit:
+    """Bug real dogfooding 12-dic #2: skill_manage patch/edit sobre skill con
+    category caía en user_root/<name> (inexistente) y devolvía
+    'raíz de solo-lectura' FALSA aunque la skill SÍ está en la librería de
+    usuario. Mismo fix que skill_write_file."""
+
+    async def test_patch_into_categorized_skill(self, wired) -> None:
+        lib, tools = wired
+        await run(tools, "skill_manage", action="create", name="sk",
+                  category="creative", description="d",
+                  content="# H\n\nline one\n")
+        out = await run(tools, "skill_manage", action="patch", name="sk",
+                        old_string="line one", new_string="line UNO")
+        assert out.startswith("OK")
+        assert "line UNO" in lib.get("sk").path.read_text()
+
+    async def test_edit_into_categorized_skill(self, wired) -> None:
+        lib, tools = wired
+        await run(tools, "skill_manage", action="create", name="sk",
+                  category="creative", description="d", content="old body")
+        out = await run(tools, "skill_manage", action="edit", name="sk",
+                        content="new body")
+        assert out.startswith("OK")
+        assert "new body" in lib.get("sk").path.read_text()
+
+    async def test_patch_still_refuses_readonly_root(self, home: Path, tmp_path: Path) -> None:
+        hd = home / ".hermes" / "skills" / "legacy"
+        hd.mkdir(parents=True)
+        (hd / "SKILL.md").write_text(
+            "---\nname: legacy\ndescription: d\n---\n\nbody\n", encoding="utf-8"
+        )
+        roots = default_skill_roots(tmp_path / "proj", [])
+        lib = SkillLibrary(roots)
+        tools = {t.name: t for t in make_skill_authoring_tools(lib, user_skill_root(roots))}
+        out = await run(tools, "skill_manage", action="patch", name="legacy",
+                        old_string="body", new_string="x")
+        assert out.startswith("ERROR") and "solo-lectura" in out

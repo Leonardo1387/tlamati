@@ -233,8 +233,19 @@ def make_skill_authoring_tools(
         d = _skill_dir(user_root, category, name)
         if not str(d.resolve()).startswith(str(user_root.resolve())):
             return "ERROR: ruta resuelta fuera de la librería de usuario"
-        sk_md = d / "SKILL.md"
         existing = library.get(name)
+        # Bug real dogfooding 12-dic (mismo que skill_write_file): una skill
+        # con category vive en user_root/<cat>/<name>; con category="" la
+        # búsqueda pelada caía en user_root/<name> (inexistente) y devolvía
+        # "raíz de solo-lectura" FALSA. Resolver desde la ubicación real.
+        if (
+            action != "create"
+            and existing is not None
+            and existing.path.is_file()
+            and str(existing.path.parent.resolve()).startswith(str(user_root.resolve()))
+        ):
+            d = existing.path.parent
+        sk_md = d / "SKILL.md"
 
         # ---- create ----
         if action == "create":
