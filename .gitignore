@@ -57,3 +57,6 @@ evals/_local_sanitized/
 # Reglas locales de sanitización — NUNCA publicar (sdist las atrapaba)
 scripts/.filter_rules.local.txt
 scripts/audit_patterns_local.txt
+
+# Clases de desarrollo (regla del fundador: NUNCA commitear CLASE_*/edu a tlamati)
+edu/
