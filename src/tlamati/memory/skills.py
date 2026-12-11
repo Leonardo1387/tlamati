@@ -46,11 +46,11 @@ _STOPWORDS = frozenset(
     {
         "los", "las", "del", "una", "uno", "unos", "unas", "por", "para",
         "con", "sin", "como", "que", "este", "esta", "esto", "ese", "esa",
-        "eso", "hay", "son", "los", "sus", "pero", "mas", "más", "muy",
+        "eso", "hay", "son", "sus", "pero", "mas", "más", "muy",
         "todo", "toda", "todos", "todas", "cuando", "donde", "cómo",
         "hacer", "hace", "haga", "quiero", "necesito", "puedes", "puede",
         "favor", "gracias", "entonces", "luego", "despues", "después",
-        "sobre", "entre", "hasta", "desde", "donde", "the", "and", "for",
+        "sobre", "entre", "hasta", "desde", "the", "and", "for",
         "with", "this", "that", "from", "into", "are", "was", "were",
         "use", "using", "please", "what", "how", "why", "skill", "skills",
         "tlamati",

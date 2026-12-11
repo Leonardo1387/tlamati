@@ -318,9 +318,16 @@ async def close_session(
     messages: list[Message],
     session_id: str,
     run_dream: bool = True,
+    run_skillopt: bool = False,
+    skillopt_dir: str | Path | None = None,
 ) -> CloseReport:
-    """Full session-close pipeline. Both passes are independent: dream failure
-    never blocks judging, and vice versa. NEVER raises (C2 rule extended)."""
+    """Full session-close pipeline. All passes are independent: dream failure
+    never blocks judging, and vice versa. NEVER raises (C2 rule extended).
+
+    Tarea 4 (handoff 11-dic): ``run_skillopt`` añade el paso de auto-mejora
+    de skills (skillopt) — propone mejoras para las skills tocadas cuando la
+    sesión tuvo fallos, y las guarda como propuestas en ``skillopt_dir``
+    (nunca pisa skills vivas; la promoción requiere benchmark explícito)."""
     dream_report: DreamReport | None = None
     if mem_store is not None and run_dream:
         try:
@@ -355,6 +362,23 @@ async def close_session(
                 )
         except Exception as e:
             skipped = f"excepción: {type(e).__name__}: {e}"
+    # Tarea 4: skillopt corre ASÍNCRONO al cierre (como dream), tras el juez —
+    # las propuestas usan las skills ya juzgadas/selladas de esta sesión.
+    if run_skillopt and library is not None:
+        from tlamati.memory.skillopt import SkillOptimizer, skillopt_close
+
+        try:
+            optimizer = SkillOptimizer(summarizer, proposals_dir=skillopt_dir)
+            sk_report = await skillopt_close(
+                optimizer=optimizer,
+                library=library,
+                touched=touched,
+                messages=messages,
+            )
+            for line in sk_report.human().splitlines():
+                notes.append(line)
+        except Exception as e:
+            notes.append(f"[skillopt] sin propuestas: excepción {type(e).__name__}: {e}")
     return CloseReport(
         dream=dream_report,
         touched=touched,

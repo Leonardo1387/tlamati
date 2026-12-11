@@ -272,7 +272,7 @@ def make_skill_authoring_tools(
                 return "ERROR: create requiere description (qué hace y cuándo usarla)"
             if not body.strip():
                 return "ERROR: create requiere content (el cuerpo markdown de la skill)"
-            prov = {
+            prov: dict[str, Any] = {
                 "source_session": session_id,
                 "created_by": "session-distill",
                 "cwd": str(ctx.get("cwd") or ""),

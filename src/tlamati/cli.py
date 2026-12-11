@@ -260,8 +260,9 @@ def resolve_summary_trigger(cfg: dict[str, Any]) -> int:
 
 def resolve_checkpoint_turns(cfg: dict[str, Any]) -> int:
     """s27: checkpoint de handoff cada N turnos — config
-    compaction.checkpoint_turns (default 0; handoffs forzados desactivados por riesgo de ejecutar instrucciones viejas). Medición
-    auditoría 30-nov: s26 compactó 291 msgs de golpe en 821 chars."""
+    compaction.checkpoint_turns (default 0; handoffs forzados desactivados
+    por riesgo de ejecutar instrucciones viejas). Medición auditoría 30-nov:
+    s26 compactó 291 msgs de golpe en 821 chars."""
     try:
         return int((cfg.get("compaction") or {}).get("checkpoint_turns", 0))
     except (TypeError, ValueError):
@@ -418,6 +419,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="consolidate memory with a cheap model at session close (auto-dream, CC donor)",
     )
     p.add_argument(
+        "--skillopt",
+        action="store_true",
+        help="Tarea 4: al cerrar la sesión, proponer mejoras de skills (modelo "
+        "barato) cuando hubo fallos; las propuestas van a disco y NUNCA pisan "
+        "la skill viva (gate de benchmark aparte). Config: skills.skillopt: true",
+    )
+    p.add_argument(
         "--skills-dir",
         metavar="PATH",
         action="append",
@@ -433,7 +441,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--workspace",
         metavar="NAME",
-        help="force the active routing workspace (C6; default: first fnmatch of the task)",
+        help="force the active routing workspace (C6; default: first fnmatch of the task). "
+        "Con --domain presente, se interpreta como el workspace DENTRO del dominio (C9)",
+    )
+    p.add_argument(
+        "--domain",
+        metavar="NAME",
+        help="C9: dominio activo (p.ej. archviz) — selección explícita que gana "
+        "sobre routing.md; requiere --workspace; menú interactivo en TUI sin flags",
+    )
+    p.add_argument(
+        "--no-domains",
+        action="store_true",
+        help="C9: desactivar dominios (sin menú en la TUI, sin resolución de flags)",
     )
     p.add_argument(
         "--no-routing",
@@ -792,6 +812,51 @@ async def _run_headless(args: argparse.Namespace) -> int:
             prefix_versions=frozenset({instr.version}) if instr.found else frozenset(),
         )
 
+    # C9 (handoff 11-dic, Parte 3): DOMINIOS — selección explícita por flags
+    # en headless (el menú interactivo vive en la TUI, main()). La selección
+    # de dominio GANA sobre routing.md: si hay dominio activo, routing no se
+    # consulta. Fail-soft: sin domains.yaml o combinación inexistente →
+    # aviso y arranque normal (catálogo completo + routing).
+    from tlamati.context.domains import (
+        load_domains,
+        resolve_explicit,
+    )
+    from tlamati.context.domains import (
+        render_for_prompt as render_domains_for_prompt,
+    )
+
+    domain_sel = None
+    if not args.no_domains and args.domain:
+        domains = load_domains(Path.cwd())
+        if args.workspace:
+            domain_sel = resolve_explicit(domains, args.domain, args.workspace)
+            if domain_sel is None:
+                known = (
+                    ", ".join(
+                        f"{d.name}/{{{', '.join(w.name for w in d.workspaces)}}}"
+                        for d in domains
+                    )
+                    or "(ninguno)"
+                )
+                print(
+                    f"[dominios] aviso: combinación {args.domain}/{args.workspace} "
+                    f"no existe. Disponibles: {known}",
+                    file=sys.stderr,
+                )
+        else:
+            print(
+                "[dominios] aviso: --domain requiere --workspace — sin workspace "
+                "se ignora el dominio y sigue routing.md (C6)",
+                file=sys.stderr,
+            )
+    if domain_sel is not None:
+        system_prompt += render_domains_for_prompt(domain_sel)
+        print(
+            f"[dominios] {domain_sel.domain.name}/{domain_sel.workspace.name} "
+            f"v:{domain_sel.version} (skills: {', '.join(domain_sel.workspace.skills) or '—'})",
+            file=sys.stderr,
+        )
+
     # C6: routing.md (workspaces) — AFTER instructions in the prefix (stable
     # order, append-only) and BEFORE volatile blocks (memory/skills), so the
     # cacheable prefix only changes when routing.md or the active context
@@ -805,7 +870,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
         context_block="",
         version="",
     )
-    if not args.no_routing:
+    if domain_sel is None and not args.no_routing:
         routing = load_routing(Path.cwd(), task=args.prompt, workspace=args.workspace or "")
         if routing.found:
             system_prompt += render_routing_for_prompt(routing)
@@ -866,7 +931,12 @@ async def _run_headless(args: argparse.Namespace) -> int:
             # C6: el workspace activo puede cablear skills just-in-time (capa 2).
             # El filtro es por workspace = ESTABLE por corrida (nunca por turno),
             # así el prefijo cacheable no varía entre turnos (regla research/03).
-            ws_skills = routing.active.skills if routing.active else ()
+            # C9: con dominio activo, el allowlist viene del workspace del
+            # dominio (la selección explícita gana sobre routing.md).
+            if domain_sel is not None:
+                ws_skills: tuple[str, ...] = domain_sel.workspace.skills
+            else:
+                ws_skills = routing.active.skills if routing.active else ()
             # C7: authoring SIEMPRE se ofrece (librería vacía = precisamente
             # cuando más se necesita destilar). El bloque # SKILLS ahora existe
             # aunque el catálogo esté vacío: la regla de destilado es lo que
@@ -1166,6 +1236,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
                 if m.strip()
             ]
         )
+    skillopt_enabled = bool(args.skillopt) or bool((cfg.get("skills") or {}).get("skillopt"))
     close_report = await close_session(
         library=skill_library,
         user_root=skill_user_root,
@@ -1174,6 +1245,11 @@ async def _run_headless(args: argparse.Namespace) -> int:
         messages=run_messages,
         session_id=session_id or "headless",
         run_dream=bool(args.dream),
+        # Tarea 4 (handoff 11-dic): skillopt al cierre — flag --skillopt o
+        # config skills.skillopt: true. Las propuestas van a disco (carpeta
+        # skillopt del user data), nunca pisan skills vivas.
+        run_skillopt=skillopt_enabled,
+        skillopt_dir=(cfg.get("skills") or {}).get("skillopt_dir"),
     )
     for line in close_report.human().splitlines():
         print(line, file=sys.stderr)
@@ -1776,6 +1852,40 @@ def main(argv: list[str] | None = None) -> int:
         skills_extra = [Path(os.path.expanduser(d)) for d in list(args.skills_dir)]
         # E3d PASO B: mismos límites de turnos que headless (pitfall #5).
         tui_max_turns, tui_stall = resolve_turn_limits(load_config(), args)
+        # C9 (handoff 11-dic): MENÚ DE DOMINIOS sobre la terminal real —
+        # AQUÍ, antes de que Textual tome el control de stdin/stdout. Con
+        # flags --domain/--workspace la selección es directa (sin menú);
+        # con --no-domains o sin domains.yaml, arranque clásico. Fail-soft:
+        # cualquier entrada rara o EOF = sin dominio (catálogo completo).
+        domain_selection = None
+        if not args.no_domains:
+            from tlamati.context.domains import (
+                interactive_select,
+                load_domains,
+                resolve_explicit,
+            )
+
+            tui_domains = load_domains(Path.cwd())
+            if tui_domains:
+                if args.domain and args.workspace:
+                    domain_selection = resolve_explicit(tui_domains, args.domain, args.workspace)
+                    if domain_selection is None:
+                        print(
+                            f"[dominios] aviso: combinación {args.domain}/"
+                            f"{args.workspace} no existe — menú interactivo",
+                            file=sys.stderr,
+                        )
+                        domain_selection = interactive_select(tui_domains)
+                else:
+                    domain_selection = interactive_select(tui_domains)
+                if domain_selection is not None:
+                    print(
+                        "[dominios] "
+                        f"{domain_selection.domain.name}/"
+                        f"{domain_selection.workspace.name} "
+                        f"v:{domain_selection.version}",
+                        file=sys.stderr,
+                    )
         return run_tui(
             session_db=args.session_db,
             skills_extra_dirs=skills_extra,
@@ -1798,6 +1908,8 @@ def main(argv: list[str] | None = None) -> int:
             # hooks. Mismos flags (--plugins-dir / --no-plugins) que headless.
             plugins_extra_dirs=[Path(os.path.expanduser(d)) for d in list(args.plugins_dir)],
             no_plugins=args.no_plugins,
+            # C9: selección de dominio pre-resuelta (menú o flags).
+            domain_selection=domain_selection,
         )
     build_parser().print_help()
     return 0

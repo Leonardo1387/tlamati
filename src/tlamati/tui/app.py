@@ -399,10 +399,19 @@ class TlamatiApp(App[None]):
         mcp_errors: Sequence[tuple[str, str]] = (),
         mcp_server_names: Sequence[str] = (),
         hooks: HookRegistry | None = None,
+        domain_selection: Any = None,
+        run_skillopt: bool = False,
     ) -> None:
         super().__init__()
         self.workdir = workdir or Path.cwd()
         self._session_db_arg = session_db
+        # C9 (handoff 11-dic): selección de dominio PRE-RESUELTA en main()
+        # (menú interactivo ANTES de Textual). None = sin dominio (routing C6
+        # sigue siendo el mecanismo de workspace).
+        self._domain_selection = domain_selection
+        # Tarea 4 (handoff 11-dic): paridad con headless — config
+        # skills.skillopt también aplica al cierre de la TUI.
+        self._run_skillopt = run_skillopt
         # D2→TUI: hooks de plugins cargados por run_tui_async (mismo patrón
         # que mcp_tools: lo sync/dependiente del proceso se resuelve ANTES de
         # Textual y viaja pre-construido). None = registry vacío (el audit
@@ -521,6 +530,7 @@ class TlamatiApp(App[None]):
                 messages=self._history,
                 session_id=self.session_id or "tui",
                 run_dream=True,
+                run_skillopt=self._run_skillopt,
             )
             for line in report.human().splitlines():
                 self._note(line, cls="note-line")
@@ -679,12 +689,28 @@ class TlamatiApp(App[None]):
                 library = SkillLibrary(default_skill_roots(self.workdir, extra))
                 self._skill_library = library
                 self._skill_user_root = user_skill_root(library.roots)
+                # C9 (handoff 11-dic): con dominio activo el bloque de
+                # dominio va ANTES del catálogo (append-only, estable por
+                # corrida) y el allowlist del catálogo viene del workspace.
+                dom_sel = self._domain_selection
+                dom_skills: tuple[str, ...] = ()
+                if dom_sel is not None:
+                    from tlamati.context.domains import (
+                        render_for_prompt as render_domains_for_prompt,
+                    )
+
+                    self._system_prompt += render_domains_for_prompt(dom_sel)
+                    dom_skills = dom_sel.workspace.skills
                 # C7: espejo de headless — bloque # SKILLS + regla de destilado
                 # SIEMPRE (catálogo vacío incluido), tools de authoring apuntando
                 # a la librería de usuario. Estático por corrida: cache intacta.
                 self._system_prompt += (
                     "\n\n# SKILLS\n"
-                    + (library.catalog_text() if library.catalog() else "(librería vacía — aún)")
+                    + (
+                        library.catalog_text(only=dom_skills or None)
+                        if library.catalog()
+                        else "(librería vacía — aún)"
+                    )
                     + SKILL_DISTILL_RULE
                 )
                 # 08-dic: presencia de skills — destilados por gatillo al
@@ -693,6 +719,10 @@ class TlamatiApp(App[None]):
                 from tlamati.memory.skill_triggers import SkillTriggerInjector
 
                 skill_trigger = SkillTriggerInjector(library)
+                # C9: las skills del workspace del dominio se pre-inyectan
+                # igual que las del routing C6 (cuerpo destilado al prefijo).
+                if dom_skills:
+                    self._system_prompt += skill_trigger.preload(list(dom_skills))
                 tool_list.extend(make_skill_tools(library))
                 tool_list.extend(
                     make_skill_authoring_tools(
@@ -1028,23 +1058,26 @@ class TlamatiApp(App[None]):
         # por corrida: routing.md del proyecto + auto-inyección de destilados
         # de las skills cableadas al workspace activo. Estable tras el primer
         # turno (el prefijo ya no vuelve a mutar por esto).
+        # C9 (handoff 11-dic): con dominio activo la selección explícita GANA
+        # — routing.md no se consulta (ya se cableó todo en on_mount).
         if not self._routing_resolved:
             self._routing_resolved = True
-            with contextlib.suppress(Exception):
-                from tlamati.context.routing import load_routing
-                from tlamati.context.routing import (
-                    render_for_prompt as render_routing_for_prompt,
-                )
+            if self._domain_selection is None:
+                with contextlib.suppress(Exception):
+                    from tlamati.context.routing import load_routing
+                    from tlamati.context.routing import (
+                        render_for_prompt as render_routing_for_prompt,
+                    )
 
-                routing = load_routing(self.workdir, task=text)
-                if routing.found:
-                    self._system_prompt += render_routing_for_prompt(routing)
-                if routing.active and routing.active.skills:
-                    st = self.registry.skill_triggers
-                    if st is not None:
-                        self._system_prompt += st.preload(list(routing.active.skills))
-                if routing.error:
-                    self._note(f"[routing] aviso: {routing.error}")
+                    routing = load_routing(self.workdir, task=text)
+                    if routing.found:
+                        self._system_prompt += render_routing_for_prompt(routing)
+                    if routing.active and routing.active.skills:
+                        st = self.registry.skill_triggers
+                        if st is not None:
+                            self._system_prompt += st.preload(list(routing.active.skills))
+                    if routing.error:
+                        self._note(f"[routing] aviso: {routing.error}")
         self._control = LoopControl()  # fresca: abort de la corrida anterior no contagia
         try:
             result = await run_loop(
@@ -1316,6 +1349,8 @@ def run_tui(
     no_mcp: bool = False,
     plugins_extra_dirs: list[Path] | None = None,
     no_plugins: bool = False,
+    domain_selection: Any = None,
+    run_skillopt: bool | None = None,
 ) -> int:
     """Entry point del CLI. `textual` es extra opcional (decisión #4).
 
@@ -1323,7 +1358,11 @@ def run_tui(
     (run_tui_async + App.run_async), nunca antes: un subprocess stdio o el
     Lock del cliente HTTP atados a un loop muerto/cerrado fallan de formas
     silenciosas al ejecutarse en el loop de la app. Fail-soft idéntico al
-    headless: servidor caído = aviso honesto + TUI sin él."""
+    headless: servidor caído = aviso honesto + TUI sin él.
+
+    C9 (handoff 11-dic): ``domain_selection`` llega PRE-RESUELTA desde
+    main() (el menú interactivo corre ANTES de que Textual tome la
+    terminal; resolverlo dentro del loop de la app rompería el stdin)."""
     try:
         import textual  # noqa: F401
     except ImportError:
@@ -1346,6 +1385,8 @@ def run_tui(
             no_mcp=no_mcp,
             plugins_extra_dirs=plugins_extra_dirs,
             no_plugins=no_plugins,
+            domain_selection=domain_selection,
+            run_skillopt=run_skillopt,
         )
     )
 
@@ -1363,6 +1404,8 @@ async def run_tui_async(
     no_mcp: bool = False,
     plugins_extra_dirs: list[Path] | None = None,
     no_plugins: bool = False,
+    domain_selection: Any = None,
+    run_skillopt: bool | None = None,
 ) -> int:
     """Cara asíncrona de la TUI: conecta MCP en ESTE loop (el mismo que
     correrá Textual), pasa las tools pre-cargadas a TlamatiApp y cierra los
@@ -1391,6 +1434,11 @@ async def run_tui_async(
             file=sys.stderr,
         )
 
+    # Tarea 4: paridad — skills.skillopt del config aplica también a la TUI
+    # (None = decidir por config; True/False = forzado por el llamador).
+    if run_skillopt is None:
+        run_skillopt = bool((load_config().get("skills") or {}).get("skillopt"))
+
     mcp_tools: list[Any] = []
     mcp_clients: list[Any] = []
     mcp_load_errors: list[tuple[str, str]] = []
@@ -1417,6 +1465,8 @@ async def run_tui_async(
         mcp_errors=mcp_load_errors,
         mcp_server_names=[c.config.name for c in mcp_clients],
         hooks=hooks,
+        domain_selection=domain_selection,
+        run_skillopt=bool(run_skillopt),
     )
     try:
         await app.run_async()
@@ -1441,6 +1491,7 @@ async def run_tui_async(
                         messages=app._history,
                         session_id=app.session_id or "tui",
                         run_dream=True,
+                        run_skillopt=bool(run_skillopt),
                     )
         # D3: cierre limpio al salir de la TUI (terminate→wait→kill stdio;
         # DELETE de sesión HTTP). Nunca cuelga la salida.
