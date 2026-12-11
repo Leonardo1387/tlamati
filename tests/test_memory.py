@@ -209,6 +209,79 @@ class TestMemoryTools:
         out2 = await search.run({"query": "zzz"})
         assert "sin coincidencias" in out2
 
+    async def test_search_tokenized_recovers_real_dogfood_misses(self, mem: MemoryStore) -> None:
+        """F3: las queries EXACTAS que devolvieron NADA en la sesión
+        4e75c802 ('s34 CERRADA', 'BUG #5 purga nivel') aunque la entrada
+        existía. El substring de la frase completa fallaba por orden/case;
+        el AND de tokens las recupera."""
+        seed_if_empty(mem)
+        mem.apply_batch(
+            "memory",
+            [
+                {
+                    "action": "add",
+                    "content": (
+                        "ryders s34 cerrada (11-dic): 6 luces LT_s34_* guardadas; "
+                        "mar turquesa. VIGENTE: INDICE-HANDOFF -> HANDOFF-SESION-34.md."
+                    ),
+                },
+                {
+                    "action": "add",
+                    "content": (
+                        "BUG #5 (s24, generico): toda purga de nivel protege contenido "
+                        "propio por prefijo MIO explicito."
+                    ),
+                },
+            ],
+        )
+        tools = make_memory_tools(mem)
+        search = next(t for t in tools if t.name == "search_memory")
+        # query en MAYÚSCULAS con palabras en distinto orden que el texto
+        out = await search.run({"query": "s34 CERRADA"})
+        assert isinstance(out, str)
+        assert "sin coincidencias" not in out and "mar turquesa" in out
+        out2 = await search.run({"query": "BUG #5 purga nivel"})
+        assert isinstance(out2, str)
+        assert "sin coincidencias" not in out2 and "prefijo MIO" in out2
+
+    async def test_search_and_semantics_and_ranking(self, mem: MemoryStore) -> None:
+        seed_if_empty(mem)
+        mem.apply_batch(
+            "memory",
+            [
+                {"action": "add", "content": "alpha beta gamma"},
+                {"action": "add", "content": "alpha omega"},
+            ],
+        )
+        tools = make_memory_tools(mem)
+        search = next(t for t in tools if t.name == "search_memory")
+        # AND: si falta UN token → sin coincidencias (recall viene de tokenizar)
+        out = await search.run({"query": "alpha delta"})
+        assert isinstance(out, str) and "sin coincidencias" in out
+        # el substring literal rankea primero (score 2.0 > token match)
+        out2 = await search.run({"query": "alpha"})
+        assert isinstance(out2, str)
+        first, second = out2.split("---")
+        assert "beta gamma" in first and "omega" in second
+
+    async def test_search_and_memory_include_sticky(self, mem: MemoryStore) -> None:
+        seed_if_empty(mem)
+        mem.apply_batch("sticky", [{"action": "add", "content": "tarja RESUELTA con mesh FIX"}])
+        tools = make_memory_tools(mem)
+        search = next(t for t in tools if t.name == "search_memory")
+        out = await search.run({"query": "tarja FIX", "target": "all"})
+        assert isinstance(out, str)
+        assert "[sticky]" in out and "RESUELTA" in out
+        out2 = await search.run({"query": "tarja", "target": "sticky"})
+        assert isinstance(out2, str) and "RESUELTA" in out2
+        # el tool memory escribe en sticky con sus caps propios
+        mem_tool = next(t for t in tools if t.name == "memory")
+        out3 = await mem_tool.run(
+            {"target": "sticky", "operations": [{"action": "add", "content": "otro hecho"}]}
+        )
+        assert isinstance(out3, str)
+        assert out3.startswith("OK") and "/60 entradas" in out3
+
     async def test_memory_tool_is_auto_permission(self, mem: MemoryStore) -> None:
         from tlamati.tools.registry import Permission
 

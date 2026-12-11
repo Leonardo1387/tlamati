@@ -23,7 +23,7 @@ No database: memory must survive tool migrations and be readable by a human.
 from __future__ import annotations
 
 import difflib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tlamati.memory.meta import MemoryMeta
@@ -52,6 +52,25 @@ HEADER_USER = (
     "llenarse. -->\n"
 )
 
+# F1 (dogfood 10-dic sesión-4e75c802): los HECHOS RESUELTOS morían en la
+# compactación — medido: el fix del 'mar turquesa' sobrevivía al resumen #1 y
+# se evaporaba en 13 de 14 resúmenes, y el agente reabría la deuda tras cada
+# frontera de compactación. STICKY.md es el archivo de hechos CERRADOS que el
+# Compactor re-inyecta LITERAL en cada compactación (nunca parafraseados por
+# el summarizer). Límites propios: pocos hechos, pero cada uno es oro pagado.
+MAX_STICKY_ENTRIES = 60
+MAX_STICKY_CHARS = 12_000
+
+HEADER_STICKY = (
+    "# STICKY — hechos RESUELTOS/CERRADOS que sobreviven toda compactación "
+    f"(límites: {MAX_STICKY_ENTRIES} entradas / {MAX_STICKY_CHARS} chars)\n"
+    "<!-- Regla F1: cuando cierres/verifiques una deuda (fix aplicado y juez VERDE), "
+    "escríbela aquí EN EL MISMO TURNO con su evidencia mínima (asset/actor, qué se "
+    "hizo, juez). La compactación re-inyecta este bloque literal: lo que está aquí "
+    "NUNCA se re-abre ni se re-diagnostica. Entradas declarativas, con nombre exacto "
+    "de asset. -->\n"
+)
+
 ENTRY_SEP = "\n\n"
 
 
@@ -68,16 +87,27 @@ class MemoryStats:
 
 @dataclass(frozen=True)
 class MemoryFile:
-    """One parsed memory file: header + entries."""
+    """One parsed memory file: header + entries.
+
+    F1: los caps máximos viajan con el archivo (STICKY.md tiene límites
+    propios, más chicos — su valor es la densidad de hechos cerrados, no el
+    volumen). Defaults = los caps históricos de MEMORY/USER."""
 
     path: Path
     header: str
     entries: tuple[str, ...]
+    max_entries: int = MAX_ENTRIES
+    max_chars: int = MAX_CHARS
 
     @property
     def stats(self) -> MemoryStats:
         body = ENTRY_SEP.join(self.entries)
-        return MemoryStats(entries=len(self.entries), chars=len(body))
+        return MemoryStats(
+            entries=len(self.entries),
+            chars=len(body),
+            max_entries=self.max_entries,
+            max_chars=self.max_chars,
+        )
 
     def render(self) -> str:
         if not self.entries:
@@ -121,14 +151,25 @@ class MemoryStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.memory_path = self.dir / "MEMORY.md"
         self.user_path = self.dir / "USER.md"
+        self.sticky_path = self.dir / "STICKY.md"
         self.meta = meta
 
     def load(self, target: str) -> MemoryFile:
+        # F1: los caps se estampan AQUÍ desde las constantes del módulo (no
+        # desde defaults del dataclass, que se congelan al import) — así un
+        # monkeypatch de los caps sigue siendo honored y apply_batch/stats
+        # leen UNA sola fuente: el MemoryFile.
         if target == "memory":
-            return _parse(self.memory_path, HEADER_MEMORY)
+            mf = _parse(self.memory_path, HEADER_MEMORY)
+            return replace(mf, max_entries=MAX_ENTRIES, max_chars=MAX_CHARS)
         if target == "user":
-            return _parse(self.user_path, HEADER_USER)
-        raise MemoryError(f"target inválido: {target!r} (usa 'memory' o 'user')")
+            mf = _parse(self.user_path, HEADER_USER)
+            return replace(mf, max_entries=MAX_ENTRIES, max_chars=MAX_CHARS)
+        if target == "sticky":
+            # STICKY.md: caps propios (más chicos).
+            mf = _parse(self.sticky_path, HEADER_STICKY)
+            return replace(mf, max_entries=MAX_STICKY_ENTRIES, max_chars=MAX_STICKY_CHARS)
+        raise MemoryError(f"target inválido: {target!r} (usa 'memory', 'user' o 'sticky')")
 
     def _write(self, mf: MemoryFile) -> None:
         tmp = mf.path.with_suffix(".md.tmp")
@@ -143,6 +184,9 @@ class MemoryStore:
             raise MemoryError("batch vacío")
         mf = self.load(target)
         entries = list(mf.entries)
+        # F1: los caps viven en el MemoryFile (load ya resolvió el scope —
+        # STICKY.md trae límites propios más chicos). Una sola fuente.
+        max_entries, max_chars = mf.max_entries, mf.max_chars
         sidecar_ops: list[tuple[str, str, str | None]] = []  # (action, content, old_entry)
         for i, op in enumerate(operations):
             action = op.get("action", "")
@@ -195,14 +239,20 @@ class MemoryStore:
         # Caps are checked on the FINAL projected state (batch can free room
         # and add in one call — the whole point of atomic consolidation).
         body_chars = len(ENTRY_SEP.join(entries))
-        if len(entries) > MAX_ENTRIES:
+        if len(entries) > max_entries:
             raise MemoryError(
-                f"el batch deja {len(entries)} entradas (máx {MAX_ENTRIES}); "
+                f"el batch deja {len(entries)} entradas (máx {max_entries}); "
                 "consolida con replace/remove"
             )
-        if body_chars > MAX_CHARS:
-            raise MemoryError(f"el batch deja {body_chars} chars (máx {MAX_CHARS}); consolida")
-        new_mf = MemoryFile(path=mf.path, header=mf.header, entries=tuple(entries))
+        if body_chars > max_chars:
+            raise MemoryError(f"el batch deja {body_chars} chars (máx {max_chars}); consolida")
+        new_mf = MemoryFile(
+            path=mf.path,
+            header=mf.header,
+            entries=tuple(entries),
+            max_entries=mf.max_entries,
+            max_chars=mf.max_chars,
+        )
         self._write(new_mf)
         self._update_meta(sidecar_ops)
         return new_mf.stats
@@ -245,6 +295,20 @@ class MemoryStore:
         rendered = self.render_for_prompt()
         return f"{len(rendered)}-{sum(ord(c) for c in rendered[:200])}"
 
+    def sticky_block(self) -> str:
+        """F1: los hechos cerrados como UN bloque literal para re-inyección.
+
+        El Compactor lo añade a cada resumen/marker de compactación. Es texto
+        LITERAL del archivo (nunca parafraseado por el summarizer): la lección
+        medida del 10-dic fue que los resúmenes del modelo evaporan los
+        'ya resuelto' — el bloque sticky los hace indestructibles. Vacío si no
+        hay entradas (la compactación no gana ruido)."""
+        mf = self.load("sticky")
+        if not mf.entries:
+            return ""
+        body = "\n- ".join(mf.entries)
+        return f"\n\n# HECHOS RESUELTOS (STICKY — NO re-abrir ni re-diagnosticar)\n- {body}"
+
 
 def default_memory_dir() -> Path:
     return Path.home() / ".local" / "share" / "tlamati" / "memory"
@@ -255,8 +319,21 @@ def project_memory_dir(cwd: Path) -> Path:
 
 
 def seed_if_empty(store: MemoryStore) -> None:
-    """Create the two files with their headers if absent (first run)."""
-    for target, header in (("memory", HEADER_MEMORY), ("user", HEADER_USER)):
+    """Create the three files with their headers if absent (first run)."""
+    targets = (
+        ("memory", HEADER_MEMORY),
+        ("user", HEADER_USER),
+        ("sticky", HEADER_STICKY),
+    )
+    for target, _ in targets:
         mf = store.load(target)
         if not mf.path.is_file():
-            store._write(MemoryFile(path=mf.path, header=header, entries=()))
+            store._write(
+                MemoryFile(
+                    path=mf.path,
+                    header=mf.header,
+                    entries=(),
+                    max_entries=mf.max_entries,
+                    max_chars=mf.max_chars,
+                )
+            )

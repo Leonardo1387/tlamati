@@ -2,8 +2,17 @@
 
 Footprint rule respected: ONE new core tool (`memory`) with an operations
 array — the exact shape the founder already knows from hermes. `search_memory`
-is a simple substring scan over entries (memory is tiny by design — hard caps;
-no embeddings, no index).
+is a tokenized scan over entries (memory is tiny by design — hard caps; no
+embeddings, no index).
+
+F3 (dogfood 10-dic sesión-4e75c802 — medido): la búsqueda era substring
+exacta de la frase completa: queries reales como 's34 CERRADA', 'BUG #5 purga
+nivel', 'T164 set_properties' devolvieron NADA aunque la entrada existía
+(recetas pagadas irrecuperables → el agente re-diagnostica). Ahora: AND de
+tokens case-insensitive (la frase se parte por whitespace; cada token debe
+aparecer en la entrada), con ranking por proporción de tokens cubiertos y el
+substring de la frase completa como bonus de precisión. El recall sube sin
+embeddings.
 
 search_memory output is microcompact-whitelisted (GUIA C3/C2 destilada, donor:
 CC keeps search_memory re-fetchable): its results can be cleared from context
@@ -26,8 +35,13 @@ MEMORY_SCHEMA: dict[str, Any] = {
     "properties": {
         "target": {
             "type": "string",
-            "enum": ["memory", "user"],
-            "description": "'memory' = notas del proyecto/agente; 'user' = perfil del usuario",
+            "enum": ["memory", "user", "sticky"],
+            "description": (
+                "'memory' = notas del proyecto/agente; 'user' = perfil del "
+                "usuario; 'sticky' = hechos RESUELTOS/CERRADOS que sobreviven "
+                "toda compactación (escribe aquí cada deuda cerrada con su "
+                "evidencia, en el mismo turno del cierre)"
+            ),
         },
         "operations": {
             "type": "array",
@@ -56,15 +70,38 @@ MEMORY_SCHEMA: dict[str, Any] = {
 SEARCH_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "query": {"type": "string", "description": "subcadena a buscar (case-insensitive)"},
+        "query": {
+            "type": "string",
+            "description": (
+                "términos a buscar (case-insensitive; la frase se parte por "
+                "espacios y TODOS sus tokens deben estar en la entrada)"
+            ),
+        },
         "target": {
             "type": "string",
-            "enum": ["memory", "user", "all"],
-            "description": "dónde buscar (default: all)",
+            "enum": ["memory", "user", "sticky", "all"],
+            "description": "dónde buscar (default: all = memory + user + sticky)",
         },
     },
     "required": ["query"],
 }
+
+
+def _entry_score(query: str, entry: str) -> float:
+    """F3: score de relevancia. AND de tokens (frase partida por whitespace)
+    + bonus si la frase completa aparece literal (precisión). Devuelve 0 si
+    algún token no está (hard AND: el recall viene de tokenizar, no de
+    relajar el match)."""
+    low_entry = entry.lower()
+    if query in low_entry:
+        return 2.0  # substring literal: máxima precisión
+    tokens = query.split()
+    if not tokens:
+        return 0.0
+    hits = sum(1 for t in tokens if t in low_entry)
+    if hits < len(tokens):
+        return 0.0  # hard AND
+    return hits / len(tokens)  # 1.0 = todos los tokens presentes
 
 
 def make_memory_tools(store: MemoryStore) -> list[Tool]:
@@ -84,23 +121,34 @@ def make_memory_tools(store: MemoryStore) -> list[Tool]:
         return f"OK {target}: {stats.human()}."
 
     async def search_memory_run(args: dict[str, Any]) -> str:
-        query = str(args.get("query", "")).lower()
+        query = str(args.get("query", "")).lower().strip()
         target = str(args.get("target", "all"))
         if not query:
             return "ERROR: query vacío"
-        targets = ("memory", "user") if target == "all" else (target,)
-        hits: list[str] = []
+        targets = ("memory", "user", "sticky") if target == "all" else (target,)
+        # F3: score por entrada, ranking descendente, corte en 20. El
+        # substring literal (score 2.0) gana al AND de tokens (≤1.0).
+        scored: list[tuple[float, str, str]] = []
         for t in targets:
             try:
                 mf = store.load(t)
             except MemoryError as e:
                 return f"ERROR: {e}"
             for entry in mf.entries:
-                if query in entry.lower():
-                    hits.append(f"[{t}] {entry}")
-        if not hits:
-            return f"(sin coincidencias para {query!r})"
-        return "\n---\n".join(hits[:20])
+                score = _entry_score(query, entry)
+                if score > 0:
+                    scored.append((score, t, entry))
+        if not scored:
+            tokens = query.split()
+            hint = (
+                " Prueba con menos tokens o un término más corto: la búsqueda "
+                "exige que TODOS los términos aparezcan en la entrada."
+                if len(tokens) > 1
+                else ""
+            )
+            return f"(sin coincidencias para {query!r}){hint}"
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return "\n---\n".join(f"[{t}] {entry}" for _score, t, entry in scored[:20])
 
     return [
         Tool(

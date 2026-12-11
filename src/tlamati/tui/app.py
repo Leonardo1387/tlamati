@@ -682,10 +682,11 @@ class TlamatiApp(App[None]):
                 # C7: espejo de headless — bloque # SKILLS + regla de destilado
                 # SIEMPRE (catálogo vacío incluido), tools de authoring apuntando
                 # a la librería de usuario. Estático por corrida: cache intacta.
-                self._system_prompt += "\n\n# SKILLS\n" + (
-                    library.catalog_text() if library.catalog()
-                    else "(librería vacía — aún)"
-                ) + SKILL_DISTILL_RULE
+                self._system_prompt += (
+                    "\n\n# SKILLS\n"
+                    + (library.catalog_text() if library.catalog() else "(librería vacía — aún)")
+                    + SKILL_DISTILL_RULE
+                )
                 # 08-dic: presencia de skills — destilados por gatillo al
                 # tocar el dominio de una skill con triggers (espejo de
                 # headless; advisory en tool result, prefijo intacto).
@@ -695,7 +696,8 @@ class TlamatiApp(App[None]):
                 tool_list.extend(make_skill_tools(library))
                 tool_list.extend(
                     make_skill_authoring_tools(
-                        library, self._skill_user_root,
+                        library,
+                        self._skill_user_root,
                         {"session_id": self.session_id, "cwd": str(self.workdir)},
                     )
                 )
@@ -743,6 +745,13 @@ class TlamatiApp(App[None]):
                     checkpoint_turns=resolve_checkpoint_turns(cfg),
                 ),
                 summarizer,
+                # F1: mismos hechos cerrados que el headless — la compactación
+                # del TUI tampoco puede evaporar lo que ya está en STICKY.md.
+                # _mem_store_ref es None si el store de memoria no cargó
+                # (OSError más arriba): sin memoria no hay hechos sticky.
+                sticky_block=self._mem_store_ref.sticky_block()
+                if self._mem_store_ref is not None
+                else "",
             )
         except (ValueError, OSError) as e:
             self.setup_error = f"{type(e).__name__}: {e}"
@@ -1373,12 +1382,9 @@ async def run_tui_async(
         cfg_plugins = cfg.get("plugins") or {}
         extra_dirs = [
             Path(os.path.expanduser(str(d)))
-            for d in list(plugins_extra_dirs or [])
-            + list(cfg_plugins.get("extra_dirs") or [])
+            for d in list(plugins_extra_dirs or []) + list(cfg_plugins.get("extra_dirs") or [])
         ]
-        plugin_report = load_plugins(
-            hooks, project_root=Path.cwd(), extra_dirs=extra_dirs
-        )
+        plugin_report = load_plugins(hooks, project_root=Path.cwd(), extra_dirs=extra_dirs)
         print(
             f"[plugins] {len(plugin_report.loaded)} cargado(s), "
             f"{len(plugin_report.failed)} fallido(s)",

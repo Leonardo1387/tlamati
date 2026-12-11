@@ -39,6 +39,7 @@ agente exactamente dónde leerlo. El hilo sobrevive aunque el modelo muera.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -156,36 +157,55 @@ class ModelSummarizer:
     instrucción — el modelo devolvía lo que quería (medido: 291 mensajes →
     821 chars). SUMMARY_INSTRUCTION fija el contrato: el resumen es un
     HANDOFF incremental para que el mismo agente continúe sin el crudo.
+
+    F2 (dogfood 10-dic sesión-4e75c802): la cadena era de UN solo modelo en
+    la práctica (default = 'qwen/qwen3-coder' sin coma) y un error
+    TRANSITORIO (429/5xx) volaba directo al descarte de emergencia: 3 de 14
+    compactaciones de esa sesión perdieron el medio de la historia. Ahora:
+    (a) el error retryable reintenta en el MISMO modelo antes de avanzar de
+    eslabón, (b) el default de fábrica trae dos eslabones (cli.py). Un
+    rate-limit cuesta latencia, no el hilo de la tarea.
     """
 
-    def __init__(self, providers: Sequence[Provider], max_transcript_chars: int = 60_000) -> None:
+    def __init__(
+        self,
+        providers: Sequence[Provider],
+        max_transcript_chars: int = 60_000,
+        transient_retries: int = 1,
+        retry_delay: float = 1.5,
+    ) -> None:
         self.providers = providers
         self.max_transcript_chars = max_transcript_chars
+        self.transient_retries = transient_retries
+        self.retry_delay = retry_delay
 
     async def summarize(self, transcript: str) -> tuple[str | None, Usage]:
         text = transcript[: self.max_transcript_chars]
         last_usage = Usage()
         for provider in self.providers:
-            try:
-                out_parts: list[str] = []
-                usage = Usage()
-                failed = False
-                messages = [
-                    Message(role="user", content=SUMMARY_SYSTEM + "\n\n" + text)
-                ]
-                async for ev in provider.stream(messages, ()):
-                    if isinstance(ev, TextDelta):
-                        out_parts.append(ev.text)
-                    elif isinstance(ev, MessageEnd):
-                        usage = usage + ev.usage
-                        if ev.stop_reason == "error":
-                            failed = True
-                summary = "".join(out_parts).strip()
-                if summary and not failed:
-                    return summary, usage
-                last_usage = last_usage + usage
-            except ProviderError:
-                continue  # fallback chain: try next cheap model
+            for attempt in range(self.transient_retries + 1):
+                try:
+                    out_parts: list[str] = []
+                    usage = Usage()
+                    failed = False
+                    messages = [Message(role="user", content=SUMMARY_SYSTEM + "\n\n" + text)]
+                    async for ev in provider.stream(messages, ()):
+                        if isinstance(ev, TextDelta):
+                            out_parts.append(ev.text)
+                        elif isinstance(ev, MessageEnd):
+                            usage = usage + ev.usage
+                            if ev.stop_reason == "error":
+                                failed = True
+                    summary = "".join(out_parts).strip()
+                    if summary and not failed:
+                        return summary, usage
+                    last_usage = last_usage + usage
+                    break  # stream completó pero vacío/error: siguiente modelo
+                except ProviderError as e:
+                    if e.retryable and attempt < self.transient_retries:
+                        await asyncio.sleep(self.retry_delay)
+                        continue  # transitorio (429/5xx): reintenta el mismo eslabón
+                    break  # fatal o agotado: siguiente modelo de la cadena
         return None, last_usage
 
 
@@ -331,6 +351,16 @@ class Compactor:
     the dropped range is first written to disk under ``dump_dir`` (default:
     cwd at compaction time). The marker then points the agent at the file, so
     a dead summarizer model costs latency, not the task's thread.
+
+    F1 STICKY FACTS (dogfood 10-dic, sesión 4e75c802 — medido: el fix del
+    'mar turquesa' sobrevivía al resumen #1 y se evaporaba en 13 de 14
+    resúmenes; el agente reabría la deuda tras cada frontera): ``sticky_block``
+    es texto LITERAL de hechos resueltos/cerrados que se añade a CADA marker
+    de compactación (resumen feliz Y descarte de emergencia). El summarizer
+    nunca lo ve ni lo parafrasea — lo que está en STICKY.md es indestructible
+    para la compactación. La landing en el marker (y no solo en el system
+    prompt) importa porque tras compactar la atención del modelo vive en la
+    cola reciente, no en el prefijo.
     """
 
     def __init__(
@@ -338,10 +368,12 @@ class Compactor:
         config: CompactionConfig | None = None,
         summarizer: Summarizer | None = None,
         dump_dir: str | Path | None = None,
+        sticky_block: str = "",
     ) -> None:
         self.config = config or CompactionConfig()
         self.summarizer = summarizer
         self.dump_dir = Path(dump_dir) if dump_dir is not None else None
+        self.sticky_block = sticky_block
 
     def _emergency_dump(self, middle: Sequence[Message]) -> str | None:
         """Write the dropped range to disk; return the path, or None on any
@@ -422,6 +454,12 @@ class Compactor:
                     else:
                         marker_msg = _window_drop_message(len(middle))
                     report = replace(report, summary_failed=True)
+                # F1: los hechos cerrados viajan literales en CADA marker —
+                # la compactación no puede evaporar lo que el fundador ya pagó
+                # (dogfood 10-dic: 'mar turquesa' reabierto 5 veces tras
+                # perderse en 13 de 14 resúmenes).
+                if self.sticky_block:
+                    marker_msg = replace(marker_msg, content=marker_msg.content + self.sticky_block)
                 new_history = [
                     *new_history[:head_end],
                     marker_msg,

@@ -90,7 +90,12 @@ DEFAULT_SYSTEM = (
     "culpar a los datos."
 )
 DEFAULT_MODEL = "qwen/qwen3-coder"
-DEFAULT_COMPACT_MODEL = "qwen/qwen3-coder"  # A6: modelo BARATO configurable (fallback chain)
+# A6: modelo BARATO configurable (fallback chain). F2 (dogfood 10-dic): la
+# cadena de UN eslabón dejó 3 de 14 compactaciones sin resumen (un 429/5xx
+# volaba directo al descarte de emergencia). Default = DOS eslabones
+# verificados el mismo día contra la key real (qwen3-coder responde y
+# gpt-oss-20b responde; el ':free' de 80b dio 404 y quedó fuera).
+DEFAULT_COMPACT_MODEL = "qwen/qwen3-coder,openai/gpt-oss-20b"
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MAX_CONTEXT = 128_000
 DEFAULT_SESSION_DB = Path.home() / ".local" / "share" / "tlamati" / "sessions.db"
@@ -861,10 +866,15 @@ async def _run_headless(args: argparse.Namespace) -> int:
             # cuando más se necesita destilar). El bloque # SKILLS ahora existe
             # aunque el catálogo esté vacío: la regla de destilado es lo que
             # convierte "sesión cara" en skill — sin ella el ritual se perdía.
-            system_prompt += "\n\n# SKILLS\n" + (
-                library.catalog_text(only=ws_skills or None) if library.catalog()
-                else "(librería vacía — aún)"
-            ) + SKILL_DISTILL_RULE
+            system_prompt += (
+                "\n\n# SKILLS\n"
+                + (
+                    library.catalog_text(only=ws_skills or None)
+                    if library.catalog()
+                    else "(librería vacía — aún)"
+                )
+                + SKILL_DISTILL_RULE
+            )
             # 08-dic: SkillTriggerInjector — destilados por gatillo + skills
             # del workspace activo AUTO-INYECTADAS al arranque (C6 ya filtraba
             # el catálogo; ahora además el cuerpo destilado entra al prefijo,
@@ -875,7 +885,8 @@ async def _run_headless(args: argparse.Namespace) -> int:
             tool_list.extend(make_skill_tools(library))
             tool_list.extend(
                 make_skill_authoring_tools(
-                    library, user_root_now,
+                    library,
+                    user_root_now,
                     {"session_id": session_id, "cwd": str(Path.cwd())},
                 )
             )
@@ -1009,6 +1020,10 @@ async def _run_headless(args: argparse.Namespace) -> int:
                 checkpoint_turns=resolve_checkpoint_turns(cfg),
             ),
             summarizer,
+            # F1: los hechos cerrados de STICKY.md viajan literales en cada
+            # marker de compactación (el summarizer nunca los ve ni los
+            # parafrasea). Sin store de memoria o sin entradas → cadena vacía.
+            sticky_block=mem_store.sticky_block() if mem_store is not None else "",
         )
 
     run_messages: list[Message] = []
@@ -1099,9 +1114,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
                     model=m.strip(),
                     base_url=base_url,
                     api_key=api_key,
-                    max_tokens=int(
-                        (cfg.get("provider") or {}).get("max_output_tokens") or 8192
-                    ),
+                    max_tokens=int((cfg.get("provider") or {}).get("max_output_tokens") or 8192),
                 )
                 for m in str(chain).split(",")
                 if m.strip()
@@ -1320,12 +1333,13 @@ def _run_doctor() -> int:
         if p.is_file() and cfg_path is None:
             cfg_path = p
     if len(CONFIG_PATHS) > 1 and all(p.is_file() for p in CONFIG_PATHS[:2]):
-        print(f"  ⚠ existen ambas: GANA {CONFIG_PATHS[0]} (cwd) — "
-              f"{CONFIG_PATHS[1]} se ignora desde esta carpeta")
+        print(
+            f"  ⚠ existen ambas: GANA {CONFIG_PATHS[0]} (cwd) — "
+            f"{CONFIG_PATHS[1]} se ignora desde esta carpeta"
+        )
         avisos += 1
     if cfg_path is None:
-        print("  ⚠ ningún config: se usarán defaults. Crea "
-              f"{CONFIG_PATHS[-1]} o usa install.py")
+        print(f"  ⚠ ningún config: se usarán defaults. Crea {CONFIG_PATHS[-1]} o usa install.py")
         avisos += 1
     cfg = load_config()
     cfg_provider = cfg.get("provider") or {}
@@ -1339,8 +1353,10 @@ def _run_doctor() -> int:
     if api_key:
         print(f"  ✓ key resuelta (fuente: {fuente}, {len(api_key)} chars)")
         if fuente == "~/.hermes/.env":
-            print("  ⚠ proviene del fallback DEV (~/.hermes/.env). En otra máquina"
-                  " no existirá: ponla en el config o en OPENROUTER_API_KEY")
+            print(
+                "  ⚠ proviene del fallback DEV (~/.hermes/.env). En otra máquina"
+                " no existirá: ponla en el config o en OPENROUTER_API_KEY"
+            )
             avisos += 1
     else:
         print("  ✗ SIN key. " + _api_key_missing_message(cfg_provider).split("\n", 1)[1])
@@ -1362,8 +1378,10 @@ def _run_doctor() -> int:
             if model in ids:
                 print(f"  ✓ el modelo '{model}' existe en el catálogo")
             elif ids:
-                print(f"  ✗ el modelo '{model}' NO está en el catálogo — la corrida"
-                      " fallará. Elige otro con: tlamati model")
+                print(
+                    f"  ✗ el modelo '{model}' NO está en el catálogo — la corrida"
+                    " fallará. Elige otro con: tlamati model"
+                )
                 fallos += 1
         except Exception as e:
             print(f"  ✗ no pude contactar {base_url}: {type(e).__name__}: {e}")
@@ -1383,6 +1401,7 @@ def _run_doctor() -> int:
             avisos += 1
     try:
         import textual  # noqa: F401
+
         print("  ✓ textual (TUI) instalado")
     except ModuleNotFoundError:
         print("  ⚠ textual no instalado — la TUI no abrirá. Fix: pip install 'tlamati[tui]'")
@@ -1397,8 +1416,7 @@ def _run_doctor() -> int:
         for err in errores:
             print(f"  ✗ {err}")
             fallos += 1
-        print("  (un MCP caído cuelga la TUI al arrancar: verifica que el"
-              " endpoint esté vivo)")
+        print("  (un MCP caído cuelga la TUI al arrancar: verifica que el endpoint esté vivo)")
 
     print()
     if fallos:
@@ -1631,7 +1649,8 @@ def _run_update() -> int:
 
     r = _sp.run(
         [uv, "tool", "install", "--upgrade", f"tlamati[tui] @ git+{repo}", "--python", "3.12"],
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
 
     if r.returncode != 0:
@@ -1646,6 +1665,7 @@ def _run_update() -> int:
     import importlib as _il
 
     import tlamati as _tlamati
+
     _il.reload(_tlamati)
     _v_despues = _tlamati.__version__
 
@@ -1730,9 +1750,7 @@ def main(argv: list[str] | None = None) -> int:
             # D2→TUI (fix 09-dic): los plugins SOLO se cargaban en headless —
             # la TUI no capturaba trayectoria (trajectory_plugin) ni aplicaba
             # hooks. Mismos flags (--plugins-dir / --no-plugins) que headless.
-            plugins_extra_dirs=[
-                Path(os.path.expanduser(d)) for d in list(args.plugins_dir)
-            ],
+            plugins_extra_dirs=[Path(os.path.expanduser(d)) for d in list(args.plugins_dir)],
             no_plugins=args.no_plugins,
         )
     build_parser().print_help()

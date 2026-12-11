@@ -106,6 +106,44 @@ class _DeadProvider:
         yield  # pragma: no cover
 
 
+class _FlakyProvider:
+    """F2 double: falla con error TRANSITORIO los primeros N intentos y luego
+    devuelve un resumen válido. ``calls`` cuenta los intentos consumidos."""
+
+    model = "flaky"
+
+    def __init__(self, fails_first: int = 1, text: str = "RESUMEN-FLAKY") -> None:
+        self.fails_left = fails_first
+        self.text = text
+        self.calls = 0
+
+    async def stream(
+        self, messages: Sequence[Message], tools: Sequence[ToolSpec] = ()
+    ) -> AsyncIterator[Event]:
+        self.calls += 1
+        if self.fails_left > 0:
+            self.fails_left -= 1
+            raise ProviderError("429 rate limit", kind="http", retryable=True, status=429)
+        yield TextDelta(text=self.text)
+        yield MessageEnd(stop_reason="end_turn", usage=Usage(input_tokens=5, output_tokens=2))
+
+
+class _FatalProvider:
+    """F2 double: error FATAL (retryable=False) — no debe reintentarse."""
+
+    model = "fatal"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def stream(
+        self, messages: Sequence[Message], tools: Sequence[ToolSpec] = ()
+    ) -> AsyncIterator[Event]:
+        self.calls += 1
+        raise ProviderError("invalid key", kind="config", retryable=False, status=401)
+        yield  # pragma: no cover
+
+
 # ---------------------------------------------------------------------------
 # M2 microcompaction
 # ---------------------------------------------------------------------------
@@ -160,16 +198,48 @@ class TestMicrocompact:
 class TestModelSummarizer:
     async def test_fallback_chain_skips_dead_model(self) -> None:
         good = _SummaryProvider("RESUMEN-DEL-BUENO")
-        s = ModelSummarizer([_DeadProvider(), good])
+        # retry_delay=0: _DeadProvider ahora reintenta (su error es retryable);
+        # el comportamiento bajo test es el salto de eslabón, no la espera.
+        s = ModelSummarizer([_DeadProvider(), good], retry_delay=0.0)
         summary, usage = await s.summarize("transcript")
         assert summary == "RESUMEN-DEL-BUENO"
         assert usage.output_tokens == 7
         assert good.calls == 1
 
     async def test_all_fail_returns_none(self) -> None:
-        s = ModelSummarizer([_DeadProvider(), _DeadProvider()])
+        s = ModelSummarizer([_DeadProvider(), _DeadProvider()], retry_delay=0.0)
         summary, _ = await s.summarize("transcript")
         assert summary is None
+
+
+class TestModelSummarizerTransientRetry:
+    """F2 (dogfood 10-dic): un error TRANSITORIO (429/5xx) no puede costar el
+    hilo — reintenta el mismo eslabón antes de avanzar, y si sigue muerto cae
+    al siguiente modelo de la cadena (el default de fábrica trae dos)."""
+
+    async def test_transient_recovers_on_same_link(self) -> None:
+        flaky = _FlakyProvider(fails_first=1, text="RESUMEN-TRAS-RETRY")
+        s = ModelSummarizer([flaky], transient_retries=1, retry_delay=0.0)
+        summary, _ = await s.summarize("transcript")
+        assert summary == "RESUMEN-TRAS-RETRY"
+        assert flaky.calls == 2  # falló el intento 1, recuperó el 2
+
+    async def test_transient_exhausted_falls_to_next_link(self) -> None:
+        # 2 fallos transitorios con 1 reintento = eslabón agotado → cadena avanza
+        flaky = _FlakyProvider(fails_first=2, text="NO-DEBERIA")
+        good = _SummaryProvider("RESUMEN-DEL-SEGUNDO")
+        s = ModelSummarizer([flaky, good], transient_retries=1, retry_delay=0.0)
+        summary, _ = await s.summarize("transcript")
+        assert summary == "RESUMEN-DEL-SEGUNDO"
+        assert flaky.calls == 2 and good.calls == 1
+
+    async def test_fatal_error_skips_link_without_retry(self) -> None:
+        fatal = _FatalProvider()  # retryable=False
+        good = _SummaryProvider("RESUMEN-B")
+        s = ModelSummarizer([fatal, good], transient_retries=2, retry_delay=0.0)
+        summary, _ = await s.summarize("transcript")
+        assert summary == "RESUMEN-B"
+        assert fatal.calls == 1  # fatal NO reintenta: directo al siguiente
 
 
 # ---------------------------------------------------------------------------
