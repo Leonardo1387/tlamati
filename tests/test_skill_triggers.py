@@ -230,7 +230,6 @@ class TestE2EFakeMCP:
 
     async def test_call_tool_nativa_detona_destilado(self, lib: SkillLibrary) -> None:
         from tests.test_mcp_http_v2 import FakeUEServer, _client
-
         from tlamati.mcp.client import make_mcp_tools
         from tlamati.policy.config import Policy, PolicyConfig
 

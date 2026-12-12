@@ -19,9 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from tests.test_compaction import _history
 from tests.test_turn_limit_t3 import NeverEndProvider  # test de extensión +30
-
 from tlamati.context.budget import Budget
 from tlamati.context.compaction import CompactionConfig, Compactor
 from tlamati.core.loop import run_loop
