@@ -1,6 +1,9 @@
 # NOTICE — Tlamati
 
-Copyright 2026 Leonardo Gutiérrez. Licensed under the Apache License, Version 2.0.
+Copyright 2026 Leonardo Gutiérrez. Licensed under the Business Source License 1.1
+(see LICENSE at the repo root; converts to Apache License 2.0 four years after
+each version's release). NOTE: earlier revisions of this file said Apache-2.0;
+that was outdated — BSL 1.1 has been the effective license since 2026-12-01.
 
 This product includes SEMANTICS and architectural patterns learned from the
 following projects (no verbatim code copied unless stated; all licenses OSS):
@@ -30,6 +33,13 @@ This product includes VENDORED FILES (verbatim copies, license preserved):
   disappears, the test keeps measuring against the certified spec.
 - gbrain `docs/STABILITY.md` — SEMANTIC donor for the repo's own STABILITY.md
   (adapted, not copied; see its header).
+- icm-architect (MIT, © 2026 Jake Van Clief, github.com/RinDig/icm-architect;
+  method: Interpretable Context Methodology, Van Clief & McDermott,
+  arXiv:2603.16021) — the ICM workspace-methodology skill, vendored VERBATIM
+  into `examples/skills/icm-architect/`. License text preserved inside that
+  folder (`LICENSE`). Tlamati adopts ICM as its official workspace-organization
+  methodology (see `docs/ICM.md`). Vendored on 2026-12-11 so tlamati ships its
+  own methodology with the harness; upstream changes do not drift the copy.
 
 Closed-source systems (Claude Code, Cursor) were studied via BEHAVIORAL and
 documented-evidence analysis only (REA). No code, minified bundles, or derived
