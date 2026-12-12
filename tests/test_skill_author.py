@@ -47,7 +47,10 @@ class TestCreate:
     async def test_create_lands_and_visible_in_catalog(self, wired) -> None:
         lib, tools = wired
         out = await run(
-            tools, "skill_manage", action="create", name="blender-lighting",
+            tools,
+            "skill_manage",
+            action="create",
+            name="blender-lighting",
             description="Setup HDRI lighting in Blender via MCP",
             content="# Lighting\n\n1. set world node\n2. render check\n",
         )
@@ -60,8 +63,13 @@ class TestCreate:
     async def test_create_with_category(self, wired) -> None:
         lib, tools = wired
         out = await run(
-            tools, "skill_manage", action="create", name="umigrip",
-            category="unreal", description="desc", content="body",
+            tools,
+            "skill_manage",
+            action="create",
+            name="umigrip",
+            category="unreal",
+            description="desc",
+            content="body",
         )
         assert out.startswith("OK")
         sk = lib.get("umigrip")
@@ -70,8 +78,9 @@ class TestCreate:
     async def test_duplicate_create_refused(self, wired) -> None:
         lib, tools = wired
         await run(tools, "skill_manage", action="create", name="x", description="d", content="b")
-        out = await run(tools, "skill_manage", action="create",
-                        name="x", description="d", content="b2")
+        out = await run(
+            tools, "skill_manage", action="create", name="x", description="d", content="b2"
+        )
         assert "ERROR" in out and "ya existe" in out
         # content untouched
         assert "b2" not in (lib.get("x").path.read_text())
@@ -79,8 +88,9 @@ class TestCreate:
     async def test_bad_name_refused(self, wired) -> None:
         _, tools = wired
         for bad in ("Bad Name", "../evil", ".hidden", "a/b", "", "x" * 65):
-            out = await run(tools, "skill_manage", action="create",
-                            name=bad, description="d", content="b")
+            out = await run(
+                tools, "skill_manage", action="create", name=bad, description="d", content="b"
+            )
             assert out.startswith("ERROR"), bad
 
     async def test_missing_fields_refused(self, wired) -> None:
@@ -94,7 +104,10 @@ class TestCreate:
         """The bug class that killed the old workflow: YAML-hostile description."""
         lib, tools = wired
         out = await run(
-            tools, "skill_manage", action="create", name="tricky",
+            tools,
+            "skill_manage",
+            action="create",
+            name="tricky",
             description='When the "quote": breaks [yaml], use this',
             content="body",
         )
@@ -105,31 +118,49 @@ class TestCreate:
 class TestPatchEdit:
     async def _mk(self, tools) -> None:
         await run(
-            tools, "skill_manage", action="create", name="s",
-            description="d", content="# H\n\nline one\nline two\n",
+            tools,
+            "skill_manage",
+            action="create",
+            name="s",
+            description="d",
+            content="# H\n\nline one\nline two\n",
         )
 
     async def test_patch_unique(self, wired) -> None:
         lib, tools = wired
         await self._mk(tools)
-        out = await run(tools, "skill_manage", action="patch", name="s",
-                        old_string="line one", new_string="line UNO")
+        out = await run(
+            tools,
+            "skill_manage",
+            action="patch",
+            name="s",
+            old_string="line one",
+            new_string="line UNO",
+        )
         assert out.startswith("OK")
         assert "line UNO" in lib.get("s").path.read_text()
 
     async def test_patch_ambiguous_refused(self, wired) -> None:
         lib, tools = wired
         await self._mk(tools)
-        out = await run(tools, "skill_manage", action="patch", name="s",
-                        old_string="line", new_string="X")
+        out = await run(
+            tools, "skill_manage", action="patch", name="s", old_string="line", new_string="X"
+        )
         assert out.startswith("ERROR") and "2 veces" in out
         assert "X" not in lib.get("s").path.read_text()
 
     async def test_patch_replace_all(self, wired) -> None:
         lib, tools = wired
         await self._mk(tools)
-        out = await run(tools, "skill_manage", action="patch", name="s",
-                        old_string="line", new_string="X", replace_all=True)
+        out = await run(
+            tools,
+            "skill_manage",
+            action="patch",
+            name="s",
+            old_string="line",
+            new_string="X",
+            replace_all=True,
+        )
         assert out.startswith("OK")
         assert lib.get("s").path.read_text().count("X") == 2
 
@@ -152,8 +183,9 @@ class TestPatchEdit:
         lib = SkillLibrary(roots)
         assert lib.get("legacy") is not None  # readable via fallback
         tools = {t.name: t for t in make_skill_authoring_tools(lib, user_skill_root(roots))}
-        out = await run(tools, "skill_manage", action="patch", name="legacy",
-                        old_string="body", new_string="x")
+        out = await run(
+            tools, "skill_manage", action="patch", name="legacy", old_string="body", new_string="x"
+        )
         assert out.startswith("ERROR") and "solo-lectura" in out
 
 
@@ -167,30 +199,39 @@ class TestDeleteAndFiles:
     async def test_write_file_after_create(self, wired) -> None:
         lib, tools = wired
         await run(tools, "skill_manage", action="create", name="s", description="d", content="b")
-        out = await run(tools, "skill_write_file", name="s",
-                        file_path="references/notes.md", file_content="# notes")
+        out = await run(
+            tools,
+            "skill_write_file",
+            name="s",
+            file_path="references/notes.md",
+            file_content="# notes",
+        )
         assert out.startswith("OK")
         assert (lib.get("s").dir / "references" / "notes.md").is_file()
 
     async def test_write_file_bad_subdir_refused(self, wired) -> None:
         _lib, tools = wired
         await run(tools, "skill_manage", action="create", name="s", description="d", content="b")
-        assert "ERROR" in await run(tools, "skill_write_file", name="s",
-                                    file_path="../../etc/x", file_content="")
-        assert "ERROR" in await run(tools, "skill_write_file", name="s",
-                                    file_path="scripts/../../../y", file_content="")
+        assert "ERROR" in await run(
+            tools, "skill_write_file", name="s", file_path="../../etc/x", file_content=""
+        )
+        assert "ERROR" in await run(
+            tools, "skill_write_file", name="s", file_path="scripts/../../../y", file_content=""
+        )
 
     async def test_write_file_needs_skill(self, wired) -> None:
         _, tools = wired
-        out = await run(tools, "skill_write_file", name="ghost",
-                        file_path="references/a.md", file_content="x")
+        out = await run(
+            tools, "skill_write_file", name="ghost", file_path="references/a.md", file_content="x"
+        )
         assert "ERROR" in out
 
     async def test_remove_file(self, wired) -> None:
         lib, tools = wired
         await run(tools, "skill_manage", action="create", name="s", description="d", content="b")
-        await run(tools, "skill_write_file", name="s",
-                  file_path="assets/a.png.txt", file_content="x")
+        await run(
+            tools, "skill_write_file", name="s", file_path="assets/a.png.txt", file_content="x"
+        )
         out = await run(tools, "skill_remove_file", name="s", file_path="assets/a.png.txt")
         assert out.startswith("OK")
         assert not (lib.get("s").dir / "assets" / "a.png.txt").exists()
@@ -210,10 +251,18 @@ class TestCategoryWriteFile:
 
     async def test_write_file_into_categorized_skill(self, wired) -> None:
         lib, tools = wired
-        await run(tools, "skill_manage", action="create", name="sk",
-                  category="creative", description="d", content="b")
-        out = await run(tools, "skill_write_file", name="sk",
-                        file_path="references/x.md", file_content="# x")
+        await run(
+            tools,
+            "skill_manage",
+            action="create",
+            name="sk",
+            category="creative",
+            description="d",
+            content="b",
+        )
+        out = await run(
+            tools, "skill_write_file", name="sk", file_path="references/x.md", file_content="# x"
+        )
         assert out.startswith("OK")
         assert (lib.get("sk").dir / "references" / "x.md").is_file()
 
@@ -227,8 +276,9 @@ class TestCategoryWriteFile:
         lib = SkillLibrary(roots)
         assert lib.get("legacy") is not None
         tools = {t.name: t for t in make_skill_authoring_tools(lib, user_skill_root(roots))}
-        out = await run(tools, "skill_write_file", name="legacy",
-                        file_path="references/z.md", file_content="x")
+        out = await run(
+            tools, "skill_write_file", name="legacy", file_path="references/z.md", file_content="x"
+        )
         assert out.startswith("ERROR")
 
 
@@ -240,20 +290,38 @@ class TestCategoryPatchEdit:
 
     async def test_patch_into_categorized_skill(self, wired) -> None:
         lib, tools = wired
-        await run(tools, "skill_manage", action="create", name="sk",
-                  category="creative", description="d",
-                  content="# H\n\nline one\n")
-        out = await run(tools, "skill_manage", action="patch", name="sk",
-                        old_string="line one", new_string="line UNO")
+        await run(
+            tools,
+            "skill_manage",
+            action="create",
+            name="sk",
+            category="creative",
+            description="d",
+            content="# H\n\nline one\n",
+        )
+        out = await run(
+            tools,
+            "skill_manage",
+            action="patch",
+            name="sk",
+            old_string="line one",
+            new_string="line UNO",
+        )
         assert out.startswith("OK")
         assert "line UNO" in lib.get("sk").path.read_text()
 
     async def test_edit_into_categorized_skill(self, wired) -> None:
         lib, tools = wired
-        await run(tools, "skill_manage", action="create", name="sk",
-                  category="creative", description="d", content="old body")
-        out = await run(tools, "skill_manage", action="edit", name="sk",
-                        content="new body")
+        await run(
+            tools,
+            "skill_manage",
+            action="create",
+            name="sk",
+            category="creative",
+            description="d",
+            content="old body",
+        )
+        out = await run(tools, "skill_manage", action="edit", name="sk", content="new body")
         assert out.startswith("OK")
         assert "new body" in lib.get("sk").path.read_text()
 
@@ -266,8 +334,9 @@ class TestCategoryPatchEdit:
         roots = default_skill_roots(tmp_path / "proj", [])
         lib = SkillLibrary(roots)
         tools = {t.name: t for t in make_skill_authoring_tools(lib, user_skill_root(roots))}
-        out = await run(tools, "skill_manage", action="patch", name="legacy",
-                        old_string="body", new_string="x")
+        out = await run(
+            tools, "skill_manage", action="patch", name="legacy", old_string="body", new_string="x"
+        )
         assert out.startswith("ERROR") and "solo-lectura" in out
 
 
@@ -295,8 +364,14 @@ class TestPromoteReadOnlySkill:
     ) -> None:
         lib, tools, hd = self._readonly_lib(home, tmp_path)
         assert lib.get("legacy") is not None
-        out = await run(tools, "skill_manage", action="create", name="legacy",
-                        description="d mejorada", content="body nuevo")
+        out = await run(
+            tools,
+            "skill_manage",
+            action="create",
+            name="legacy",
+            description="d mejorada",
+            content="body nuevo",
+        )
         assert out.startswith("OK"), out
         sk = lib.get("legacy")
         # la copia nueva vive en la user root y sombrea a la read-only
@@ -305,25 +380,36 @@ class TestPromoteReadOnlySkill:
         # NO destructivo: la original sigue intacta para otros consumidores
         assert "body viejo" in (hd / "SKILL.md").read_text()
         # y ahora SÍ es editable (el Catch-22 murió)
-        out2 = await run(tools, "skill_manage", action="patch", name="legacy",
-                         old_string="body nuevo", new_string="body editado")
+        out2 = await run(
+            tools,
+            "skill_manage",
+            action="patch",
+            name="legacy",
+            old_string="body nuevo",
+            new_string="body editado",
+        )
         assert out2.startswith("OK"), out2
 
-    async def test_create_with_category_also_promotes(
-        self, home: Path, tmp_path: Path
-    ) -> None:
+    async def test_create_with_category_also_promotes(self, home: Path, tmp_path: Path) -> None:
         lib, tools, _ = self._readonly_lib(home, tmp_path)
-        out = await run(tools, "skill_manage", action="create", name="legacy",
-                        category="devops", description="d", content="b")
+        out = await run(
+            tools,
+            "skill_manage",
+            action="create",
+            name="legacy",
+            category="devops",
+            description="d",
+            content="b",
+        )
         assert out.startswith("OK"), out
         assert lib.get("legacy").category == "devops"
 
     async def test_create_still_refused_when_in_user_root(self, wired) -> None:
         """La colisión REAL (misma raíz) sigue rechazada — sin doble escritura."""
         lib, tools = wired
-        await run(tools, "skill_manage", action="create", name="x",
-                  description="d", content="b1")
-        out = await run(tools, "skill_manage", action="create", name="x",
-                        description="d", content="b2")
+        await run(tools, "skill_manage", action="create", name="x", description="d", content="b1")
+        out = await run(
+            tools, "skill_manage", action="create", name="x", description="d", content="b2"
+        )
         assert "ERROR" in out and "ya existe" in out
         assert "b2" not in lib.get("x").path.read_text()

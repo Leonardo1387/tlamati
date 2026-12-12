@@ -49,9 +49,7 @@ DESTILADO_MAX = 2048
 # frontmatter, truncadas al cap.
 _FALLBACK_LINES = 40
 
-_DESTILADO_RE = re.compile(
-    r"<!--\s*destilado\s*-->\n?(.*?)\n?<!--\s*/destilado\s*-->", re.DOTALL
-)
+_DESTILADO_RE = re.compile(r"<!--\s*destilado\s*-->\n?(.*?)\n?<!--\s*/destilado\s*-->", re.DOTALL)
 _FRONTMATTER_RE = re.compile(r"^---\s*\n.*?\n---\s*\n?", re.DOTALL)
 
 
@@ -184,9 +182,8 @@ class SkillTriggerInjector:
             blocks.append(f"## Skill auto-cargada (workspace): {sk.name}\n{d}")
         if not blocks:
             return ""
-        return (
-            "\n\n# SKILLS AUTO-CARGADAS (destilados del workspace activo)\n"
-            + "\n\n".join(blocks)
+        return "\n\n# SKILLS AUTO-CARGADAS (destilados del workspace activo)\n" + "\n\n".join(
+            blocks
         )
 
     def mark_loaded(self, name: str) -> None:
@@ -222,16 +219,12 @@ class SkillTriggerInjector:
                 self._injected.add((spec.name, spec.version))
                 if not spec.destilado:
                     continue  # skill sin destilado legible: silencio honesto
-                advisory = (
-                    UNVERIFIED_ADVISORY if spec.status == "unverified" else ""
-                )
+                advisory = UNVERIFIED_ADVISORY if spec.status == "unverified" else ""
                 parts.append(
                     "\n\n[system-reminder — SKILL DETONADA] Esta operación toca "
                     f"{hit!r}: existe la skill {spec.name!r} con conocimiento "
-                    "medido para esta tarea. "
-                    + advisory
-                    + "Destilado (cuerpo completo con "
-                    f"skill_view(name=\"{spec.name}\")):\n{spec.destilado}"
+                    "medido para esta tarea. " + advisory + "Destilado (cuerpo completo con "
+                    f'skill_view(name="{spec.name}")):\n{spec.destilado}'
                 )
             return "".join(parts) if parts else None
         except Exception:
@@ -266,8 +259,7 @@ class SkillTriggerInjector:
                         continue
                     self._user_injected.add((spec.name, "reopen"))
                     src = (
-                        f" (sesión original: {spec.source_session} — auditable"
-                        " en sessions.db)"
+                        f" (sesión original: {spec.source_session} — auditable en sessions.db)"
                         if spec.source_session
                         else ""
                     )
@@ -288,16 +280,14 @@ class SkillTriggerInjector:
                     self._injected.add((spec.name, spec.version))
                     if not spec.destilado:
                         continue
-                    advisory = (
-                        UNVERIFIED_ADVISORY if spec.status == "unverified" else ""
-                    )
+                    advisory = UNVERIFIED_ADVISORY if spec.status == "unverified" else ""
                     parts.append(
                         "\n\n[system-reminder — SKILL DETONADA por mensaje del "
                         f"usuario] El humano menciona {hit!r}: existe la skill "
                         f"{spec.name!r} para este dominio. "
                         + advisory
                         + "Destilado (cuerpo completo con "
-                        f"skill_view(name=\"{spec.name}\")):\n{spec.destilado}"
+                        f'skill_view(name="{spec.name}")):\n{spec.destilado}'
                     )
             return "".join(parts) if parts else None
         except Exception:
@@ -328,9 +318,7 @@ class SkillTriggerInjector:
                         version=_skill_version(sk),
                         destilado=distill(sk),
                         status=sk.status,
-                        source_session=str(
-                            sk.provenance.get("source_session") or ""
-                        ),
+                        source_session=str(sk.provenance.get("source_session") or ""),
                     )
                 )
             self._specs = specs

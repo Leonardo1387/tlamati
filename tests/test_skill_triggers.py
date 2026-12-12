@@ -13,18 +13,19 @@ from pathlib import Path
 
 import pytest
 
-from tlamati.memory.skills import SkillLibrary
 from tlamati.memory.skill_triggers import (
     DESTILADO_MAX,
     SkillTriggerInjector,
     distill,
     skill_triggers,
 )
+from tlamati.memory.skills import SkillLibrary
 from tlamati.tools.registry import Permission, Registry, Tool
 
 
-def _mk_skill(root: Path, name: str, body: str, triggers: list[str] | None = None,
-              category: str = "") -> Path:
+def _mk_skill(
+    root: Path, name: str, body: str, triggers: list[str] | None = None, category: str = ""
+) -> Path:
     d = root / category / name if category else root / name
     d.mkdir(parents=True, exist_ok=True)
     fm = f"---\nname: {name}\ndescription: skill {name} de prueba\n"
@@ -50,7 +51,8 @@ def lib(tmp_path: Path) -> SkillLibrary:
     _mk_skill(
         root,
         "con-destilado",
-        "intro ignorada\n\n<!-- destilado -->\nSOLO ESTO entra.\n<!-- /destilado -->\n\nresto ignorado\n",
+        "intro ignorada\n\n<!-- destilado -->\nSOLO ESTO entra."
+        "\n<!-- /destilado -->\n\nresto ignorado\n",
         triggers=["destilame"],
     )
     return SkillLibrary([root])
@@ -100,9 +102,7 @@ class TestMatcher:
 
     def test_trigger_por_args(self, lib: SkillLibrary) -> None:
         inj = SkillTriggerInjector(lib)
-        out = inj.maybe_inject(
-            "terminal", {"command": "curl -s http://127.0.0.1:8000/mcp"}
-        )
+        out = inj.maybe_inject("terminal", {"command": "curl -s http://127.0.0.1:8000/mcp"})
         assert out is not None
         assert "puentes-mcp" in out
 
@@ -230,6 +230,7 @@ class TestE2EFakeMCP:
 
     async def test_call_tool_nativa_detona_destilado(self, lib: SkillLibrary) -> None:
         from tests.test_mcp_http_v2 import FakeUEServer, _client
+
         from tlamati.mcp.client import make_mcp_tools
         from tlamati.policy.config import Policy, PolicyConfig
 
@@ -239,14 +240,14 @@ class TestE2EFakeMCP:
         tools = make_mcp_tools(client)
         # como el config real P0-c: el dueño relaja las mcp_unreal_* a auto
         policy = Policy(PolicyConfig.from_dict({"tools": {"mcp_unreal_call_tool": "auto"}}))
-        reg = Registry(
-            tools, policy=policy, skill_triggers=SkillTriggerInjector(lib)
-        )
+        reg = Registry(tools, policy=policy, skill_triggers=SkillTriggerInjector(lib))
         res = await reg.execute(
             "mcp_unreal_call_tool",
-            {"toolset_name": "editor_toolset.toolsets.scene.SceneTools",
-             "tool_name": "get_current_level",
-             "arguments": {}},
+            {
+                "toolset_name": "editor_toolset.toolsets.scene.SceneTools",
+                "tool_name": "get_current_level",
+                "arguments": {},
+            },
             tool_call_id="t1",
         )
         assert not res.is_error
@@ -255,9 +256,11 @@ class TestE2EFakeMCP:
         # segunda llamada: dedup por corrida, sin recordatorio
         res2 = await reg.execute(
             "mcp_unreal_call_tool",
-            {"toolset_name": "editor_toolset.toolsets.scene.SceneTools",
-             "tool_name": "get_current_level",
-             "arguments": {}},
+            {
+                "toolset_name": "editor_toolset.toolsets.scene.SceneTools",
+                "tool_name": "get_current_level",
+                "arguments": {},
+            },
             tool_call_id="t2",
         )
         assert "SKILL DETONADA" not in res2.content

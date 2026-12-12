@@ -132,8 +132,11 @@ class TestCheckpointTurns:
         fake = _FakeSum()
         comp = Compactor(
             CompactionConfig(
-                retain_first=2, retain_recent=2, min_summary_target=1,
-                summary_at_tokens=0, checkpoint_turns=3,
+                retain_first=2,
+                retain_recent=2,
+                min_summary_target=1,
+                summary_at_tokens=0,
+                checkpoint_turns=3,
             ),
             fake,
         )
@@ -161,8 +164,11 @@ class TestCheckpointTurns:
         fake = _FakeSum()
         comp = Compactor(
             CompactionConfig(
-                retain_first=2, retain_recent=2, min_summary_target=1,
-                summary_at_tokens=0, checkpoint_turns=3,
+                retain_first=2,
+                retain_recent=2,
+                min_summary_target=1,
+                summary_at_tokens=0,
+                checkpoint_turns=3,
             ),
             fake,
         )

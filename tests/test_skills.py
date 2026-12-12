@@ -380,9 +380,9 @@ class TestDisableModelInvocation:
         _make_skill(lib_root, "libre")
         lib = SkillLibrary([lib_root])
         text = lib.catalog_text()
-        line = next(l for l in text.splitlines() if "restringida" in l)
+        line = next(ln for ln in text.splitlines() if "restringida" in ln)
         assert "(solo usuario)" in line
-        libre_line = next(l for l in text.splitlines() if "libre" in l)
+        libre_line = next(ln for ln in text.splitlines() if "libre" in ln)
         assert "(solo usuario)" not in libre_line
 
     async def test_skill_list_keeps_catalog_visible(self, lib_root: Path) -> None:
@@ -432,13 +432,19 @@ class TestDominiosRoot:
         encontrarlo igual (handoff Parte 3, estructura de carpetas)."""
         fake_home = tmp_path / "home"
         skill_dir = (
-            fake_home / ".local" / "share" / "tlamati" / "dominios"
-            / "archviz" / "recorrido-1p" / "tareas" / "modelado-cascaron"
+            fake_home
+            / ".local"
+            / "share"
+            / "tlamati"
+            / "dominios"
+            / "archviz"
+            / "recorrido-1p"
+            / "tareas"
+            / "modelado-cascaron"
         )
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(
-            "---\nname: modelado-cascaron\ndescription: Modelado de cascarón\n"
-            "---\n\n# Cuerpo\n",
+            "---\nname: modelado-cascaron\ndescription: Modelado de cascarón\n---\n\n# Cuerpo\n",
             encoding="utf-8",
         )
         monkeypatch.setattr(Path, "home", lambda: fake_home)

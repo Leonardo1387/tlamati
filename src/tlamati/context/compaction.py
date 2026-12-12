@@ -436,11 +436,7 @@ class Compactor:
             while path.exists():  # nunca pisar un handoff anterior
                 path = base / f"HANDOFF_{ts}_{n}.md"
                 n += 1
-            header = (
-                "# TLAMATI HANDOFF INTRA-SESIÓN (compactación)\n"
-                f"Fecha: {ts}\n"
-                "---\n\n"
-            )
+            header = f"# TLAMATI HANDOFF INTRA-SESIÓN (compactación)\nFecha: {ts}\n---\n\n"
             path.write_text(header + handoff, encoding="utf-8")
             return str(path)
         except OSError:

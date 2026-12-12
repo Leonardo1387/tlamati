@@ -111,7 +111,9 @@ class TestLoadDomains:
         assert domains[0].workspaces[0].skills == ()
 
     def test_domain_without_workspaces_skipped(self, global_cfg: Path, cwd: Path) -> None:
-        global_cfg.write_text("domains:\n  vacio:\n    description: sin workspaces\n", encoding="utf-8")
+        global_cfg.write_text(
+            "domains:\n  vacio:\n    description: sin workspaces\n", encoding="utf-8"
+        )
         assert load_domains(cwd) == ()
 
 
@@ -158,7 +160,11 @@ class TestInteractiveSelect:
                     DomainWorkspace("vr", "VR", ("sk-b",)),
                 ),
             ),
-            Domain(name="planos", description="Planos CAD", workspaces=(DomainWorkspace("2d", "2D", ()),)),
+            Domain(
+                name="planos",
+                description="Planos CAD",
+                workspaces=(DomainWorkspace("2d", "2D", ()),),
+            ),
         )
 
     def test_happy_path(self) -> None:
@@ -199,8 +205,8 @@ class TestInteractiveSelect:
             input_fn=lambda _p: "0",
             print_fn=lines.append,
         )
-        assert any("archviz" in l for l in lines)
-        assert any("Sin dominio" in l for l in lines)
+        assert any("archviz" in ln for ln in lines)
+        assert any("Sin dominio" in ln for ln in lines)
 
 
 class TestRenderForPrompt:

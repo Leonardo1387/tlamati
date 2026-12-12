@@ -24,8 +24,12 @@ from tlamati.memory.skills import SkillLibrary, default_skill_roots
 
 
 def _mk_skill(
-    root: Path, name: str, body: str, triggers: list[str] | None = None,
-    status: str = "", source_session: str = "",
+    root: Path,
+    name: str,
+    body: str,
+    triggers: list[str] | None = None,
+    status: str = "",
+    source_session: str = "",
 ) -> Path:
     d = root / name
     d.mkdir(parents=True, exist_ok=True)
@@ -68,7 +72,8 @@ class TestScanMensajeUsuario:
     def test_trigger_en_mensaje_detona_destilado(self, tmp_path: Path) -> None:
         root = tmp_path / "skills"
         _mk_skill(
-            root, "fix-cuadro",
+            root,
+            "fix-cuadro",
             "Receta: borrar actor, re-importar, re-asignar MIs.\n",
             triggers=["cuadro", "SM_LIB_"],
         )
@@ -82,7 +87,8 @@ class TestScanMensajeUsuario:
     def test_rechazo_mas_unverified_advisory_fuerte(self, tmp_path: Path) -> None:
         root = tmp_path / "skills"
         _mk_skill(
-            root, "fix-cuadro",
+            root,
+            "fix-cuadro",
             "Pasos viejos (falsos).\n",
             triggers=["cuadro"],
             status="unverified",
@@ -102,7 +108,11 @@ class TestScanMensajeUsuario:
     def test_rechazo_sin_unverified_no_es_advisory_fuerte(self, tmp_path: Path) -> None:
         root = tmp_path / "skills"
         _mk_skill(
-            root, "verificada", "Cuerpo.\n", triggers=["cuadro"], status="",
+            root,
+            "verificada",
+            "Cuerpo.\n",
+            triggers=["cuadro"],
+            status="",
         )
         lib = SkillLibrary([root])
         inj = SkillTriggerInjector(lib)
@@ -113,7 +123,11 @@ class TestScanMensajeUsuario:
     def test_dedup_reopen_por_corrida(self, tmp_path: Path) -> None:
         root = tmp_path / "skills"
         _mk_skill(
-            root, "fix-cuadro", "Pasos.\n", triggers=["cuadro"], status="unverified",
+            root,
+            "fix-cuadro",
+            "Pasos.\n",
+            triggers=["cuadro"],
+            status="unverified",
         )
         lib = SkillLibrary([root])
         inj = SkillTriggerInjector(lib)
@@ -144,14 +158,22 @@ class TestJuezReopen:
         lib, uroot, tools = wired
         # skill ORIGINAL de una sesión anterior, ya promovida (status "")
         _mk_skill(
-            uroot, "fix-cuadro", "receta vieja\n",
-            triggers=["cuadro"], status="", source_session="sess-OLD",
+            uroot,
+            "fix-cuadro",
+            "receta vieja\n",
+            triggers=["cuadro"],
+            status="",
+            source_session="sess-OLD",
         )
         lib.rescan()
         # la sesión 2 crea una PARALELA en vez de parchear la original
         await tools["skill_manage"].run(
-            {"action": "create", "name": "fix-cuadro-v2", "description": "d",
-             "content": "receta nueva paralela"}
+            {
+                "action": "create",
+                "name": "fix-cuadro-v2",
+                "description": "d",
+                "content": "receta nueva paralela",
+            }
         )
 
         def _tc(name: str, args: dict) -> ToolCall:
@@ -160,11 +182,19 @@ class TestJuezReopen:
         msgs = [
             Message(role="user", content="SM_Cuadro_UAID_99 sigue mal, no hizo nada"),
             Message(
-                role="assistant", content="destilo la nueva",
-                tool_calls=(_tc("skill_manage", {
-                    "action": "create", "name": "fix-cuadro-v2",
-                    "description": "d", "content": "receta nueva paralela",
-                }),),
+                role="assistant",
+                content="destilo la nueva",
+                tool_calls=(
+                    _tc(
+                        "skill_manage",
+                        {
+                            "action": "create",
+                            "name": "fix-cuadro-v2",
+                            "description": "d",
+                            "content": "receta nueva paralela",
+                        },
+                    ),
+                ),
             ),
         ]
 
@@ -177,11 +207,20 @@ class TestJuezReopen:
                 self.calls.append(t)
                 return self.reply, Usage(input_tokens=1, output_tokens=1)
 
-        fake = _FakeSummarizer(json.dumps({
-            "verdicts": [{"name": "fix-cuadro-v2", "verdict": "discard",
-                          "reason": "paralela a fix-cuadro"}],
-            "revert_unverified": ["fix-cuadro"],
-        }))
+        fake = _FakeSummarizer(
+            json.dumps(
+                {
+                    "verdicts": [
+                        {
+                            "name": "fix-cuadro-v2",
+                            "verdict": "discard",
+                            "reason": "paralela a fix-cuadro",
+                        }
+                    ],
+                    "revert_unverified": ["fix-cuadro"],
+                }
+            )
+        )
         _verdicts, archived, skipped = await judge_skills(fake, lib, uroot, msgs)
         assert skipped is None
         # la nueva fue archivada
@@ -203,24 +242,28 @@ class TestJuezReopen:
 
         class _FakeSummarizer:
             async def summarize(self, t: str) -> tuple[str | None, Usage]:
-                return json.dumps({
-                    "verdicts": [{"name": "viva", "verdict": "keep"}],
-                    "revert_unverified": ["fantasma-que-no-existe"],
-                }), Usage(input_tokens=1, output_tokens=1)
+                return json.dumps(
+                    {
+                        "verdicts": [{"name": "viva", "verdict": "keep"}],
+                        "revert_unverified": ["fantasma-que-no-existe"],
+                    }
+                ), Usage(input_tokens=1, output_tokens=1)
 
         msgs = [
             Message(role="user", content="trabajo"),
             Message(
-                role="assistant", content="ok",
-                tool_calls=(ToolCall(
-                    id="t1", name="skill_manage",
-                    arguments={"action": "create", "name": "viva"},
-                ),),
+                role="assistant",
+                content="ok",
+                tool_calls=(
+                    ToolCall(
+                        id="t1",
+                        name="skill_manage",
+                        arguments={"action": "create", "name": "viva"},
+                    ),
+                ),
             ),
         ]
-        _verdicts, _archived, skipped = await judge_skills(
-            _FakeSummarizer(), lib, uroot, msgs
-        )
+        _verdicts, _archived, skipped = await judge_skills(_FakeSummarizer(), lib, uroot, msgs)
         assert skipped is None
         sk = lib.get("viva")
         assert sk is not None

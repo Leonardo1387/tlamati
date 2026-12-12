@@ -8,6 +8,7 @@ solución anterior ("sigue mal"). Se verifica en el transcript:
 3. Al cierre, el juez ve el rechazo (extracto incluye mensajes de usuario).
 4. Resultado: skill original PARCHEADA (no una paralela), status unverified.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -53,17 +54,29 @@ class FakeProvider:
     def __init__(self) -> None:
         self.calls: list[list[Message]] = []
         self.turns = [
-            [("tool", "c1", "skill_manage", {
-                "action": "patch", "name": "fix-cuadro-ryders",
-                "old_string": "MOVÍ el actor y quedó arreglado.",
-                "new_string": (
-                    "RECETA DEL EXPERTO (corrección humana 09-dic): BORRAR el "
-                    "actor, re-importar con FBX FIX (malla cerrada), re-asignar "
-                    "MIs por slot (el swap pierde overrides), scale 100->1."
-                ),
-            })],
-            [("text", "Listo: parcheé la skill ORIGINAL fix-cuadro-ryders "
-                      "con la receta del experto.")],
+            [
+                (
+                    "tool",
+                    "c1",
+                    "skill_manage",
+                    {
+                        "action": "patch",
+                        "name": "fix-cuadro-ryders",
+                        "old_string": "MOVÍ el actor y quedó arreglado.",
+                        "new_string": (
+                            "RECETA DEL EXPERTO (corrección humana 09-dic): BORRAR el "
+                            "actor, re-importar con FBX FIX (malla cerrada), re-asignar "
+                            "MIs por slot (el swap pierde overrides), scale 100->1."
+                        ),
+                    },
+                )
+            ],
+            [
+                (
+                    "text",
+                    "Listo: parcheé la skill ORIGINAL fix-cuadro-ryders con la receta del experto.",
+                )
+            ],
         ]
 
     async def stream(
@@ -94,11 +107,18 @@ class FakeJudge:
         print(transcript[:800])
         print("=== FIN EXTRACTO ===\n")
         assert "sigue mal" in transcript, "el juez DEBE ver el rechazo humano"
-        return json.dumps({
-            "verdicts": [{"name": "fix-cuadro-ryders", "verdict": "candidate",
-                          "reason": "parcheada con receta de experto, falta validación en motor"}],
-            "revert_unverified": ["fix-cuadro-ryders"],
-        }), Usage(input_tokens=5, output_tokens=5)
+        return json.dumps(
+            {
+                "verdicts": [
+                    {
+                        "name": "fix-cuadro-ryders",
+                        "verdict": "candidate",
+                        "reason": "parcheada con receta de experto, falta validación en motor",
+                    }
+                ],
+                "revert_unverified": ["fix-cuadro-ryders"],
+            }
+        ), Usage(input_tokens=5, output_tokens=5)
 
 
 async def main() -> None:
@@ -135,9 +155,7 @@ async def main() -> None:
     lib.rescan()
 
     inj = SkillTriggerInjector(lib)
-    tools = make_skill_authoring_tools(
-        lib, uroot, {"session_id": "20261210-demo", "cwd": str(tmp)}
-    )
+    tools = make_skill_authoring_tools(lib, uroot, {"session_id": "20261210-demo", "cwd": str(tmp)})
     registry = Registry(tools, skill_triggers=inj)
     provider = FakeProvider()
 
@@ -155,9 +173,13 @@ async def main() -> None:
     print(first_user[:1200])
 
     report = await close_session(
-        library=lib, user_root=uroot, mem_store=None,
-        summarizer=FakeJudge(), messages=result.history,
-        session_id="20261210-demo", run_dream=False,
+        library=lib,
+        user_root=uroot,
+        mem_store=None,
+        summarizer=FakeJudge(),
+        messages=result.history,
+        session_id="20261210-demo",
+        run_dream=False,
     )
     print("\n=== REPORTE DE CIERRE ===")
     print(report.human())

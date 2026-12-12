@@ -42,10 +42,17 @@ def _skill_msgs(*names: str) -> list[Message]:
             Message(
                 role="assistant",
                 content=f"destilo {n}",
-                tool_calls=(_tc("skill_manage", {
-                    "action": "create", "name": n,
-                    "description": f"skill {n} probada", "content": "# S\n\npasos",
-                }),),
+                tool_calls=(
+                    _tc(
+                        "skill_manage",
+                        {
+                            "action": "create",
+                            "name": n,
+                            "description": f"skill {n} probada",
+                            "content": "# S\n\npasos",
+                        },
+                    ),
+                ),
             )
         )
         msgs.append(
@@ -65,9 +72,7 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     roots = default_skill_roots(tmp_path / "proj", [])
     lib = SkillLibrary(roots)
     uroot = user_skill_root(roots)
-    tools = make_skill_authoring_tools(
-        lib, uroot, {"session_id": "sess-A", "cwd": str(tmp_path)}
-    )
+    tools = make_skill_authoring_tools(lib, uroot, {"session_id": "sess-A", "cwd": str(tmp_path)})
     return lib, uroot, {t.name: t for t in tools}
 
 
@@ -109,7 +114,8 @@ class TestTouchedDetection:
             Message(role="user", content="haz algo " * 30),
             Message(role="assistant", content="guardé la skill det (MENTIRA)"),
             Message(
-                role="assistant", content="ok",
+                role="assistant",
+                content="ok",
                 tool_calls=(_tc("skill_manage", {"action": "create", "name": "det2"}),),
             ),
         ]
@@ -129,10 +135,14 @@ class TestTouchedDetection:
 
 class TestJudgeParsing:
     def test_valid(self) -> None:
-        raw = json.dumps({"verdicts": [
-            {"name": "a", "verdict": "keep", "reason": "probada"},
-            {"name": "b", "verdict": "discard", "reason": "trivial"},
-        ]})
+        raw = json.dumps(
+            {
+                "verdicts": [
+                    {"name": "a", "verdict": "keep", "reason": "probada"},
+                    {"name": "b", "verdict": "discard", "reason": "trivial"},
+                ]
+            }
+        )
         vs, revert = parse_judge_output(raw)
         assert [v.verdict for v in vs] == ["keep", "discard"]
         assert revert == []
@@ -150,33 +160,45 @@ class TestJudgeParsing:
             parse_judge_output("sin json aqui")
 
     def test_revert_unverified_parsed_and_sanitized(self) -> None:
-        raw = json.dumps({
-            "verdicts": [{"name": "nueva", "verdict": "discard", "reason": "paralela"}],
-            "revert_unverified": ["original", "Mala/CASE", "", "con espacio"],
-        })
+        raw = json.dumps(
+            {
+                "verdicts": [{"name": "nueva", "verdict": "discard", "reason": "paralela"}],
+                "revert_unverified": ["original", "Mala/CASE", "", "con espacio"],
+            }
+        )
         vs, revert = parse_judge_output(raw)
         assert vs[0].name == "nueva"
         assert revert == ["original"]
 
 
 class TestClosePipeline:
-    async def test_keep_clears_status_candidate_marks_discard_archives(
-        self, wired
-    ) -> None:
+    async def test_keep_clears_status_candidate_marks_discard_archives(self, wired) -> None:
         lib, uroot, tools = wired
         msgs = _skill_msgs("good", "meh", "trash")
         for n in ("good", "meh", "trash"):
             await tools["skill_manage"].run(
                 {"action": "create", "name": n, "description": f"skill {n}", "content": "# b"}
             )
-        fake = _FakeSummarizer([json.dumps({"verdicts": [
-            {"name": "good", "verdict": "keep", "reason": "r"},
-            {"name": "meh", "verdict": "candidate", "reason": "r"},
-            {"name": "trash", "verdict": "discard", "reason": "r"},
-        ]})])
+        fake = _FakeSummarizer(
+            [
+                json.dumps(
+                    {
+                        "verdicts": [
+                            {"name": "good", "verdict": "keep", "reason": "r"},
+                            {"name": "meh", "verdict": "candidate", "reason": "r"},
+                            {"name": "trash", "verdict": "discard", "reason": "r"},
+                        ]
+                    }
+                )
+            ]
+        )
         report = await close_session(
-            library=lib, user_root=uroot, mem_store=None,
-            summarizer=fake, messages=msgs, session_id="sess-A",
+            library=lib,
+            user_root=uroot,
+            mem_store=None,
+            summarizer=fake,
+            messages=msgs,
+            session_id="sess-A",
         )
         assert report.skipped_reason is None
         vmap = {v.name: v.verdict for v in report.verdicts}
@@ -192,13 +214,18 @@ class TestClosePipeline:
         msgs = [
             Message(role="user", content="x " * 50),
             Message(
-                role="assistant", content="ok",
+                role="assistant",
+                content="ok",
                 tool_calls=(_tc("terminal", {"command": "ls"}),),
             ),
         ]
         report = await close_session(
-            library=lib, user_root=uroot, mem_store=None,
-            summarizer=fake, messages=msgs, session_id="s",
+            library=lib,
+            user_root=uroot,
+            mem_store=None,
+            summarizer=fake,
+            messages=msgs,
+            session_id="s",
         )
         assert fake.calls == []
         assert report.touched == ()
@@ -211,8 +238,12 @@ class TestClosePipeline:
         )
         fake = _FakeSummarizer(["totally not json"])
         report = await close_session(
-            library=lib, user_root=uroot, mem_store=None,
-            summarizer=fake, messages=msgs, session_id="s",
+            library=lib,
+            user_root=uroot,
+            mem_store=None,
+            summarizer=fake,
+            messages=msgs,
+            session_id="s",
         )
         assert report.skipped_reason is not None
         assert lib.get("keepme") is not None  # never destroyed on judge hiccup
@@ -224,11 +255,15 @@ class TestClosePipeline:
             {"action": "create", "name": "only", "description": "d", "content": "b"}
         )
         # single reply consumed by the judge; dream must NOT be called at all
-        fake = _FakeSummarizer([json.dumps({"verdicts": [
-            {"name": "only", "verdict": "keep"}]})])
+        fake = _FakeSummarizer([json.dumps({"verdicts": [{"name": "only", "verdict": "keep"}]})])
         report = await close_session(
-            library=lib, user_root=uroot, mem_store=object(),
-            summarizer=fake, messages=msgs, session_id="s", run_dream=False,
+            library=lib,
+            user_root=uroot,
+            mem_store=object(),
+            summarizer=fake,
+            messages=msgs,
+            session_id="s",
+            run_dream=False,
         )
         assert report.dream is None
         assert len(fake.calls) == 1  # only the judge

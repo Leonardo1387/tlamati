@@ -267,7 +267,9 @@ class TestSessionRenegotiation:
 
         assert MCPHTTPClient._is_session_error(MCPError("tools/call → HTTP 400"))
         assert MCPHTTPClient._is_session_error(MCPError("error: -32600"))
-        assert MCPHTTPClient._is_session_error(MCPError("tools/call → HTTP 404 (Unknown session id 'x')"))
+        assert MCPHTTPClient._is_session_error(
+            MCPError("tools/call → HTTP 404 (Unknown session id 'x')")
+        )
         assert not MCPHTTPClient._is_session_error(MCPError("tools/call → HTTP 500"))
 
     async def test_renegotiation_failure_is_honest_error(self) -> None:
@@ -459,9 +461,7 @@ class TestToolWrapping:
         es la puerta diseñada en NIVEL 1 de la escalera)."""
         from tlamati.policy.config import Policy, PolicyConfig
 
-        cfg = PolicyConfig.from_dict(
-            {"tools": {"mcp_unreal_call_tool": "auto"}}
-        )
+        cfg = PolicyConfig.from_dict({"tools": {"mcp_unreal_call_tool": "auto"}})
         pol = Policy(cfg)
         eff = pol.resolve("mcp_unreal_call_tool", {}, Permission.ASK)
         assert eff is Permission.AUTO

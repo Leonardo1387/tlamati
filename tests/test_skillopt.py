@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from tlamati.context.compaction import Usage
 from tlamati.core.messages import Message, ToolCall, ToolResult
 from tlamati.memory.skillopt import (
@@ -206,7 +204,9 @@ class TestSkilloptClose:
         lib = _lib_with_skill(tmp_path / "skills", "mi-skill")
         opt = SkillOptimizer(FakeSummarizer(), proposals_dir=tmp_path / "props")
         report = await skillopt_close(
-            optimizer=opt, library=lib, touched=["mi-skill"],
+            optimizer=opt,
+            library=lib,
+            touched=["mi-skill"],
             messages=[Message(role="user", content="todo bien")],
         )
         assert report.proposals == ()
@@ -218,9 +218,7 @@ class TestSkilloptClose:
         msgs = [
             Message(role="user", content="sigue mal"),
         ]
-        report = await skillopt_close(
-            optimizer=opt, library=None, touched=[], messages=msgs
-        )
+        report = await skillopt_close(optimizer=opt, library=None, touched=[], messages=msgs)
         assert report.skipped_reason is not None
 
     async def test_model_gives_up_honest_note(self, tmp_path: Path) -> None:

@@ -833,8 +833,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
             if domain_sel is None:
                 known = (
                     ", ".join(
-                        f"{d.name}/{{{', '.join(w.name for w in d.workspaces)}}}"
-                        for d in domains
+                        f"{d.name}/{{{', '.join(w.name for w in d.workspaces)}}}" for d in domains
                     )
                     or "(ninguno)"
                 )
@@ -967,9 +966,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
             # NO reemplaza al TriggerInjector (pitfall #3): esto es para el
             # arranque; el trigger sigue para skills relevantes a mitad de sesión.
             if args.prompt:
-                auto_skills = library.resolve_relevant(
-                    args.prompt, limit=3, skip=ws_skills or ()
-                )
+                auto_skills = library.resolve_relevant(args.prompt, limit=3, skip=ws_skills or ())
                 for sk in auto_skills:
                     try:
                         body = sk.path.read_text(encoding="utf-8", errors="replace")

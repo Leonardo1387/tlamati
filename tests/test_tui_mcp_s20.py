@@ -49,9 +49,7 @@ class _FakeApp:
         return None
 
 
-async def test_tui_exposes_same_mcp_tools_as_headless(
-    monkeypatch, tmp_path: Path
-) -> None:
+async def test_tui_exposes_same_mcp_tools_as_headless(monkeypatch, tmp_path: Path) -> None:
     cfg = _mcp_cfg()
     cfg_path = tmp_path / "mcp.yaml"
     cfg_path.write_text(yaml.safe_dump(cfg))
@@ -107,13 +105,11 @@ async def test_tui_failsoft_server_down(monkeypatch, tmp_path: Path) -> None:
     assert _FakeApp.last_mcp_tools == []
 
 
-async def test_setup_run_registers_preloaded_mcp_tools(
-    monkeypatch, tmp_path: Path
-) -> None:
+async def test_setup_run_registers_preloaded_mcp_tools(monkeypatch, tmp_path: Path) -> None:
     """Segunda mitad del invariante: _setup_run debe meter las tools
     pre-cargadas en el Registry REAL (no solo recibirlas en __init__).
     App real vía run_test() — sin _FakeApp."""
-    from tlamati.mcp.client import make_mcp_tools, MCPClient, MCPServerConfig
+    from tlamati.mcp.client import MCPClient, MCPServerConfig, make_mcp_tools
     from tlamati.tui.app import TlamatiApp
 
     monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
@@ -123,8 +119,7 @@ async def test_setup_run_registers_preloaded_mcp_tools(
     await client.connect()
     try:
         preloaded = make_mcp_tools(client)
-        app = TlamatiApp(workdir=tmp_path, session_db=str(tmp_path / "s.db"),
-                         mcp_tools=preloaded)
+        app = TlamatiApp(workdir=tmp_path, session_db=str(tmp_path / "s.db"), mcp_tools=preloaded)
         async with app.run_test():
             assert app.setup_error is None
             assert app.registry is not None

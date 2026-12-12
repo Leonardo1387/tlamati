@@ -45,6 +45,7 @@ AUTO_YES = False
 
 # ---------------------------------------------------------------- utilidades
 
+
 def es_wsl() -> bool:
     try:
         return "microsoft" in Path("/proc/version").read_text().lower()
@@ -65,8 +66,9 @@ def paso(n: int, total: int, titulo: str) -> None:
     print(f"── Paso {n}/{total}: {titulo} " + "─" * max(0, 40 - len(titulo)))
 
 
-def correr(cmd: list[str] | str, *, check: bool = True, shell: bool = False,
-           timeout: int | None = None) -> Any:
+def correr(
+    cmd: list[str] | str, *, check: bool = True, shell: bool = False, timeout: int | None = None
+) -> Any:
     """Ejecuta un comando mostrándolo antes. En --dry-run solo lo imprime."""
     bonito = cmd if isinstance(cmd, str) else " ".join(cmd)
     print(f"  $ {bonito}")
@@ -76,7 +78,11 @@ def correr(cmd: list[str] | str, *, check: bool = True, shell: bool = False,
     env = dict(os.environ)
     env["PATH"] = f"{LOCAL_BIN}{os.pathsep}{env.get('PATH', '')}"
     return subprocess.run(
-        cmd, shell=shell, check=check, env=env, timeout=timeout,
+        cmd,
+        shell=shell,
+        check=check,
+        env=env,
+        timeout=timeout,
     )
 
 
@@ -101,6 +107,7 @@ def preguntar(prompt: str, default: str = "") -> str:
 
 # ------------------------------------------------------------------- checks
 
+
 def check_entorno() -> None:
     sist = platform.system()
     if sist == "Windows":
@@ -119,9 +126,7 @@ def check_entorno() -> None:
 
 
 def uv_bin() -> str | None:
-    return shutil.which("uv") or (
-        str(LOCAL_BIN / "uv") if (LOCAL_BIN / "uv").exists() else None
-    )
+    return shutil.which("uv") or (str(LOCAL_BIN / "uv") if (LOCAL_BIN / "uv").exists() else None)
 
 
 def tlamati_bin() -> str | None:
@@ -130,6 +135,7 @@ def tlamati_bin() -> str | None:
 
 
 # --------------------------------------------------------------- instalación
+
 
 def instalar_uv(total: int, n: int) -> str:
     paso(n, total, "Instalar uv (gestor de paquetes de Python)")
@@ -166,14 +172,14 @@ def instalar_tlamati(uv: str, total: int, n: int) -> str:
     tl = tlamati_bin()
     if not tl and not DRY_RUN:
         print(f"  ⚠ tlamati no quedó en el PATH. Revisa que {LOCAL_BIN} exista en tu PATH:")
-        print("    echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.bashrc "
-              "&& source ~/.bashrc")
+        print("    echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.bashrc && source ~/.bashrc")
         sys.exit(1)
     print(f"  ✓ Tlamati instalado ({tl or LOCAL_BIN / 'tlamati'})")
     return tl or str(LOCAL_BIN / "tlamati")
 
 
 # ------------------------------------------------------------------ API key
+
 
 def validar_key_openrouter(key: str, base_url: str) -> tuple[bool, str]:
     """GET /key en OpenRouter: valida la key sin gastar un solo token."""
@@ -215,9 +221,7 @@ def pedir_api_key(total: int, n: int) -> tuple[str, str, str]:
     while True:
         print()
         print("  Pega tu API key (no se muestra mientras escribes, es normal):")
-        key = "***" if DRY_RUN else (
-            getpass.getpass("  API key: ").strip().strip('"').strip("'")
-        )
+        key = "***" if DRY_RUN else (getpass.getpass("  API key: ").strip().strip('"').strip("'"))
         if not key:
             print("  ⚠ Vacía. Inténtalo de nuevo (Ctrl+C para salir).")
             continue
@@ -236,8 +240,10 @@ def pedir_api_key(total: int, n: int) -> tuple[str, str, str]:
             break
 
     print()
-    print(f"  Modelos recomendados: {DEFAULT_MODEL} (gratis/barato), "
-          "anthropic/claude-sonnet-4.5, openai/gpt-4o-mini")
+    print(
+        f"  Modelos recomendados: {DEFAULT_MODEL} (gratis/barato), "
+        "anthropic/claude-sonnet-4.5, openai/gpt-4o-mini"
+    )
     modelo = preguntar("Modelo (ENTER = " + DEFAULT_MODEL + ")", DEFAULT_MODEL)
     return key, base_url, modelo
 
@@ -268,6 +274,7 @@ def escribir_config(key: str, base_url: str, modelo: str, total: int, n: int) ->
 
 # --------------------------------------------------------------- prueba humo
 
+
 def prueba_humo(tl: str, total: int, n: int) -> bool:
     paso(n, total, "Prueba de fuego")
     # Trampa del cwd (cliente #1, 03-dic): tlamati prefiere ./tlamati.yaml
@@ -291,8 +298,9 @@ def prueba_humo(tl: str, total: int, n: int) -> bool:
     env = dict(os.environ)
     env["PATH"] = f"{LOCAL_BIN}{os.pathsep}{env.get('PATH', '')}"
     try:
-        r = subprocess.run(cmd, env=env, capture_output=True, text=True,
-                           timeout=180, cwd=str(Path.home()))
+        r = subprocess.run(
+            cmd, env=env, capture_output=True, text=True, timeout=180, cwd=str(Path.home())
+        )
     except subprocess.TimeoutExpired:
         print("  ⚠ La prueba tardó más de 3 minutos. Revisa tu conexión / modelo.")
         return False
@@ -309,6 +317,7 @@ def prueba_humo(tl: str, total: int, n: int) -> bool:
 
 
 # ------------------------------------------------------------------- manuales
+
 
 def modo_manual() -> None:
     print()
@@ -334,7 +343,7 @@ def modo_manual() -> None:
     print("     ────────────────────────────────────")
     print()
     print("  4) Probar (headless, responde una línea):")
-    print("     tlamati -p \"Responde únicamente con la palabra OK\"")
+    print('     tlamati -p "Responde únicamente con la palabra OK"')
     print()
     print("  5) Entrar a la interfaz interactiva:")
     print("     tlamati")

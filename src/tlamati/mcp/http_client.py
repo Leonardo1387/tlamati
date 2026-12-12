@@ -230,12 +230,7 @@ class MCPHTTPClient:
         23bd4241: el renegocio NO disparó porque solo se buscaba el 400, y el
         agente cayó al wrapper por terminal — auditoría 08-dic P0-b)."""
         s = str(e)
-        return (
-            "HTTP 400" in s
-            or "-32600" in s
-            or "HTTP 404" in s
-            or "Unknown session id" in s
-        )
+        return "HTTP 400" in s or "-32600" in s or "HTTP 404" in s or "Unknown session id" in s
 
     async def close(self) -> None:
         """DELETE de la sesión (spec Streamable HTTP). Fail-soft total:

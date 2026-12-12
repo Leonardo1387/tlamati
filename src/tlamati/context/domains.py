@@ -222,9 +222,7 @@ def interactive_select(
             return None
         return idx - 1
 
-    dom_idx = _pick(
-        [(d.name, d.description) for d in domains], "¿En qué dominio trabajas hoy?"
-    )
+    dom_idx = _pick([(d.name, d.description) for d in domains], "¿En qué dominio trabajas hoy?")
     if dom_idx is None:
         return None
     dom = domains[dom_idx]
@@ -249,14 +247,10 @@ def render_for_prompt(sel: DomainSelection) -> str:
     ]
     if sel.workspace.skills:
         lines.append(
-            "Skills del workspace (ya en el allowlist): "
-            + ", ".join(sel.workspace.skills)
+            "Skills del workspace (ya en el allowlist): " + ", ".join(sel.workspace.skills)
         )
     else:
-        lines.append(
-            "Skills del workspace: (ninguna cableada — catálogo según "
-            "routing/auto-carga)"
-        )
+        lines.append("Skills del workspace: (ninguna cableada — catálogo según routing/auto-carga)")
     if sel.context_block:
         lines.append("")
         lines.append(sel.context_block)

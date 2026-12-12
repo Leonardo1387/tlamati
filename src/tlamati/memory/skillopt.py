@@ -277,8 +277,6 @@ async def skillopt_close(
                 proposals.append(path)
             else:
                 notes.append(f"[skillopt] {name}: propuesta generada pero no guardable")
-        return SkilloptReport(
-            proposals=tuple(proposals), notes=tuple(notes)
-        )
+        return SkilloptReport(proposals=tuple(proposals), notes=tuple(notes))
     except Exception as e:
         return SkilloptReport(skipped_reason=f"error interno: {type(e).__name__}: {e}")

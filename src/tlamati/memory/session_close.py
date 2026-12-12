@@ -63,9 +63,9 @@ JUDGE_SYSTEM = (
     "una paralela). Una corrección de experto en el transcript (p.ej. "
     "'borra el actor, re-impórtalo, re-asigna meshes/texturas') es señal "
     "ALTA de que el patch a la skill original era obligatorio.\n"
-    "Responde EXCLUSIVAMENTE JSON: {\"verdicts\": [{\"name\": \"...\", "
-    "\"verdict\": \"keep|candidate|discard\", \"reason\": \"1 frase\"}], "
-    "\"revert_unverified\": [\"nombre-skill-original\"]}"
+    'Responde EXCLUSIVAMENTE JSON: {"verdicts": [{"name": "...", '
+    '"verdict": "keep|candidate|discard", "reason": "1 frase"}], '
+    '"revert_unverified": ["nombre-skill-original"]}'
 )
 
 MAX_EXTRACT_CHARS = 12_000
@@ -105,9 +105,7 @@ class CloseReport:
         return "\n".join(bits) if bits else "[cierre] nada que consolidar"
 
 
-def skills_touched_this_session(
-    messages: list[Message], user_root: Path
-) -> list[str]:
+def skills_touched_this_session(messages: list[Message], user_root: Path) -> list[str]:
     """Names of user-root skills this session created/patched/edited.
 
     Ground truth = the actual tool-call stream (what the registry executed),
@@ -221,7 +219,7 @@ def _set_status(skill_md: Path, status: str) -> None:
         else:
             fm.pop("status", None)
         new_fm = yaml.safe_dump(fm, sort_keys=False, width=10_000).strip()
-        skill_md.write_text(f"---\n{new_fm}\n---\n" + text[m.end():], encoding="utf-8")
+        skill_md.write_text(f"---\n{new_fm}\n---\n" + text[m.end() :], encoding="utf-8")
     except (OSError, yaml.YAMLError):
         return
 
@@ -357,8 +355,7 @@ async def close_session(
                 )
             if archived:
                 notes.append(
-                    f"[judge] {len(archived)} skill(s) a {user_root / '.archive'} "
-                    "(restaurable)"
+                    f"[judge] {len(archived)} skill(s) a {user_root / '.archive'} (restaurable)"
                 )
         except Exception as e:
             skipped = f"excepción: {type(e).__name__}: {e}"

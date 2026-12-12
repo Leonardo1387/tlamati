@@ -107,8 +107,7 @@ def _check_parse(tmp_path: Path, expect_name: str) -> str | None:
     sk = parse_skill(tmp_path)
     if sk is None:
         return (
-            "ERROR: frontmatter inválido (YAML roto o name/description "
-            "ausentes) — no se escribió"
+            "ERROR: frontmatter inválido (YAML roto o name/description ausentes) — no se escribió"
         )
     if sk.name != expect_name:
         return f"ERROR: nombre en frontmatter ({sk.name!r}) != name argument ({expect_name!r})"
@@ -173,9 +172,7 @@ def _stamp_touched(skill_md: Path, session_id: str, status: str | None = None) -
             else:
                 fm.pop("status", None)
         new_fm = yaml.safe_dump(fm, sort_keys=False, width=10_000).strip()
-        skill_md.write_text(
-            f"---\n{new_fm}\n---\n" + text[m.end():], encoding="utf-8"
-        )
+        skill_md.write_text(f"---\n{new_fm}\n---\n" + text[m.end() :], encoding="utf-8")
     except (OSError, yaml.YAMLError):
         return
 
@@ -198,7 +195,7 @@ def _apply_status(skill_md: Path, status: str | None) -> None:
         else:
             fm.pop("status", None)
         new_fm = yaml.safe_dump(fm, sort_keys=False, width=10_000).strip()
-        skill_md.write_text(f"---\n{new_fm}\n---\n" + text[m.end():], encoding="utf-8")
+        skill_md.write_text(f"---\n{new_fm}\n---\n" + text[m.end() :], encoding="utf-8")
     except (OSError, yaml.YAMLError):
         return
 
@@ -279,7 +276,10 @@ def make_skill_authoring_tools(
                 "created_at": stamp,
             }
             text = _render(
-                name, desc, category, body,
+                name,
+                desc,
+                category,
+                body,
                 provenance={k: v for k, v in prov.items() if v},
                 # Pieza A (09-dic): TODA skill destilada de un auto-reporte es
                 # no-verificada por construcción. KISS: nacen todas unverified;
@@ -336,7 +336,11 @@ def make_skill_authoring_tools(
                 prov.setdefault("created_at", stamp)
             verified = bool(args.get("verified"))
             text = _render(
-                name, desc, category, body, provenance=prov or None,
+                name,
+                desc,
+                category,
+                body,
+                provenance=prov or None,
                 status=("" if verified else (cur.status if cur else "")),
                 fm_extra=(cur.fm_extra if cur and cur.fm_extra else None),
             )
@@ -359,8 +363,7 @@ def make_skill_authoring_tools(
             n = text.count(old_string)
             if n == 0:
                 return (
-                    "ERROR: old_string no aparece en SKILL.md — "
-                    "lee la skill con skill_view primero"
+                    "ERROR: old_string no aparece en SKILL.md — lee la skill con skill_view primero"
                 )
             if n > 1 and not args.get("replace_all"):
                 return (

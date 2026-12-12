@@ -57,11 +57,13 @@ def cct_a_rgb(kelvin: float) -> np.ndarray:
         r = 329.698727446 * ((t - 60) ** -0.1332047592)
         g = 288.1221695283 * ((t - 60) ** -0.0755148492)
         b = 255.0
-    rgb = np.array([
-        max(0.0, min(255.0, r)),
-        max(0.0, min(255.0, g)),
-        max(0.0, min(255.0, b)),
-    ])
+    rgb = np.array(
+        [
+            max(0.0, min(255.0, r)),
+            max(0.0, min(255.0, g)),
+            max(0.0, min(255.0, b)),
+        ]
+    )
     lin = fotometria.srgb_to_linear(rgb / 255.0)
     lin = lin * (0.5 / lin.max())
     return np.clip(fotometria.linear_to_srgb(lin), 0, 1) * 255.0
@@ -130,9 +132,9 @@ async def test_analyze_ev_3_0(tmp_path: Path) -> None:
     rng = np.random.default_rng(42)
     luma = np.empty(n)
     luma[: int(0.10 * n)] = 20.0
-    luma[int(0.90 * n):] = 160.0
+    luma[int(0.90 * n) :] = 160.0
     mid = np.linspace(20, 160, n - 2 * int(0.10 * n))
-    luma[int(0.10 * n):int(0.90 * n)] = mid
+    luma[int(0.10 * n) : int(0.90 * n)] = mid
     rng.shuffle(luma)
     p = _guardar(tmp_path, "ev_3.png", luma.reshape(H, W))
     out = await _tools(tmp_path)["analyze_lighting"].run({"path": str(p)})
@@ -157,7 +159,8 @@ async def test_analyze_penumbra_dura(tmp_path: Path) -> None:
     wt = 6
     x = np.arange(W, dtype=float)
     col = np.where(
-        x < 200, 20.0,
+        x < 200,
+        20.0,
         np.where(x > 200 + wt, 200.0, 20.0 + (x - 200) / wt * 180.0),
     )
     arr = np.repeat(col[np.newaxis, :], H, axis=0)
@@ -183,9 +186,7 @@ async def test_analyze_resumen_humano_va_primero(tmp_path: Path) -> None:
 
 
 async def test_analyze_ruta_inexistente_error_honesto(tmp_path: Path) -> None:
-    out = await _tools(tmp_path)["analyze_lighting"].run(
-        {"path": str(tmp_path / "nada.png")}
-    )
+    out = await _tools(tmp_path)["analyze_lighting"].run({"path": str(tmp_path / "nada.png")})
     assert isinstance(out, str)
     assert out.startswith("ERROR:")
 
@@ -262,7 +263,8 @@ async def test_read_text_sin_tesseract_error_con_instruccion(tmp_path: Path) -> 
 _P2CAP = Path.home() / "code/puente-apps-creativas/evidencia/fotometria/p2_capturas"
 _p2_disponible = (_P2CAP / "vig0_2.png").is_file()
 p2_required = pytest.mark.skipif(
-    not _p2_disponible, reason="capturas P2 del repo puente no disponibles")
+    not _p2_disponible, reason="capturas P2 del repo puente no disponibles"
+)
 
 
 def _diff_json(salida: str) -> dict:
@@ -313,6 +315,7 @@ def test_diff_docs_vacio_sin_datos_no_pass() -> None:
 def test_diff_docs_direccion_cct_obligatoria() -> None:
     def doc(k: float) -> dict:
         return {"source": "s", "campos": {"cct_midtones": {"valor": k}}}
+
     d = fotometria.diff_lighting_docs(doc(4000), doc(3000))  # -25%: FAIL
     f = _fila_de(d, "cct_midtones")
     assert f["estado"] == "FAIL" and "más cálida" in f["nota"]
@@ -327,19 +330,23 @@ async def test_diff_p2_vignette_delta_recuperado(tmp_path: Path) -> None:
     ES el delta ref-vs-captura y EXCEDE ±0.12 → FAIL es lo correcto (el cambio
     sembrado se detecta). Cara B: vig0 vs vig0 (mismo caso, tomas 1 y 2) → PASS."""
     tools = _tools(tmp_path)
-    out = await tools["diff_lighting"].run({
-        "referencia": str(_P2CAP / "vig0_2.png"),
-        "captura": str(_P2CAP / "vig3_2.png"),
-    })
+    out = await tools["diff_lighting"].run(
+        {
+            "referencia": str(_P2CAP / "vig0_2.png"),
+            "captura": str(_P2CAP / "vig3_2.png"),
+        }
+    )
     d = _diff_json(out)
     f = _fila_de(d, "vignette")
     assert f["estado"] == "FAIL"
     assert abs(f["delta"]) >= 0.12  # el sembrado 0.3 se recupera ~0.195 (P2)
     # mismo caso, dos tomas → estable dentro de tolerancia
-    out2 = await tools["diff_lighting"].run({
-        "referencia": str(_P2CAP / "vig0_1.png"),
-        "captura": str(_P2CAP / "vig0_2.png"),
-    })
+    out2 = await tools["diff_lighting"].run(
+        {
+            "referencia": str(_P2CAP / "vig0_1.png"),
+            "captura": str(_P2CAP / "vig0_2.png"),
+        }
+    )
     assert _fila_de(_diff_json(out2), "vignette")["estado"] == "PASS"
 
 
@@ -348,10 +355,12 @@ async def test_diff_p2_cct_direccion(tmp_path: Path) -> None:
     """cct3000 vs cct6500: el sol sembrado frío→cálido DEBE mover cct_midtones
     en la misma dirección (P2: sigue dirección, absoluto ~37% bajo)."""
     tools = _tools(tmp_path)
-    out = await tools["diff_lighting"].run({
-        "referencia": str(_P2CAP / "cct3000_2.png"),
-        "captura": str(_P2CAP / "cct6500_2.png"),
-    })
+    out = await tools["diff_lighting"].run(
+        {
+            "referencia": str(_P2CAP / "cct3000_2.png"),
+            "captura": str(_P2CAP / "cct6500_2.png"),
+        }
+    )
     d = _diff_json(out)
     f = _fila_de(d, "cct_midtones")
     # P2 midió 1884K (temp 3000) → 2656K (temp 6500): delta positivo (CCT más
@@ -365,10 +374,12 @@ async def test_diff_p2_bloom_skipped_honesto(tmp_path: Path) -> None:
     """bloom0 vs bloom35: con AE clamp ninguna captura quema píxeles (T168) →
     el diff DEBE decir SKIPPED con motivo, nunca PASS/FAIL inventado."""
     tools = _tools(tmp_path)
-    out = await tools["diff_lighting"].run({
-        "referencia": str(_P2CAP / "bloom0_2.png"),
-        "captura": str(_P2CAP / "bloom35_2.png"),
-    })
+    out = await tools["diff_lighting"].run(
+        {
+            "referencia": str(_P2CAP / "bloom0_2.png"),
+            "captura": str(_P2CAP / "bloom35_2.png"),
+        }
+    )
     d = _diff_json(out)
     f = _fila_de(d, "bloom")
     assert f["estado"] == "SKIPPED"
@@ -380,10 +391,12 @@ async def test_diff_p2_ev_estable_misma_escena(tmp_path: Path) -> None:
     """ev_ext tomas 1 vs 2: P2 midió estabilidad ±0.4 entre corridas → PASS
     con tolerancia ±0.5."""
     tools = _tools(tmp_path)
-    out = await tools["diff_lighting"].run({
-        "referencia": str(_P2CAP / "ev_ext_1.png"),
-        "captura": str(_P2CAP / "ev_ext_2.png"),
-    })
+    out = await tools["diff_lighting"].run(
+        {
+            "referencia": str(_P2CAP / "ev_ext_1.png"),
+            "captura": str(_P2CAP / "ev_ext_2.png"),
+        }
+    )
     d = _diff_json(out)
     f = _fila_de(d, "ev_key_to_fill")
     assert f["estado"] == "PASS"
@@ -395,10 +408,12 @@ async def test_diff_p2_haze_direccional(tmp_path: Path) -> None:
     """fog0 vs fog8 (density 0→0.08): dark_channel_p90 0.302→0.804 (P2) →
     delta +0.502, FAIL direccional con nota 'MÁS haze'."""
     tools = _tools(tmp_path)
-    out = await tools["diff_lighting"].run({
-        "referencia": str(_P2CAP / "fog0_2.png"),
-        "captura": str(_P2CAP / "fog8_2.png"),
-    })
+    out = await tools["diff_lighting"].run(
+        {
+            "referencia": str(_P2CAP / "fog0_2.png"),
+            "captura": str(_P2CAP / "fog8_2.png"),
+        }
+    )
     f = _fila_de(_diff_json(out), "haze")
     assert f["estado"] == "FAIL"
     assert f["delta"] > 0.15
@@ -413,10 +428,12 @@ async def test_diff_acepta_json_de_analyze(tmp_path: Path) -> None:
     p = _guardar(tmp_path, "ref.png", arr)
     out_a = await _tools(tmp_path)["analyze_lighting"].run({"path": str(p)})
     (tmp_path / "ref.json").write_text(out_a.split("\n---\n", 1)[1])
-    out = await _tools(tmp_path)["diff_lighting"].run({
-        "referencia": str(tmp_path / "ref.json"),
-        "captura": str(p),
-    })
+    out = await _tools(tmp_path)["diff_lighting"].run(
+        {
+            "referencia": str(tmp_path / "ref.json"),
+            "captura": str(p),
+        }
+    )
     d = _diff_json(out)
     # idénticos: todo lo medible PASS, veredicto global PASS
     assert d["veredicto_global"] == "PASS"
@@ -424,27 +441,34 @@ async def test_diff_acepta_json_de_analyze(tmp_path: Path) -> None:
 
 async def test_diff_json_sin_campos_error_honesto(tmp_path: Path) -> None:
     (tmp_path / "malo.json").write_text('{"hola": 1}')
-    out = await _tools(tmp_path)["diff_lighting"].run({
-        "referencia": str(tmp_path / "malo.json"),
-        "captura": str(tmp_path / "malo.json"),
-    })
+    out = await _tools(tmp_path)["diff_lighting"].run(
+        {
+            "referencia": str(tmp_path / "malo.json"),
+            "captura": str(tmp_path / "malo.json"),
+        }
+    )
     assert out.startswith("ERROR:")
     assert "campos" in out
 
 
 async def test_diff_ruta_inexistente_error_honesto(tmp_path: Path) -> None:
-    out = await _tools(tmp_path)["diff_lighting"].run({
-        "referencia": str(tmp_path / "nada.json"),
-        "captura": str(tmp_path / "nada.png"),
-    })
+    out = await _tools(tmp_path)["diff_lighting"].run(
+        {
+            "referencia": str(tmp_path / "nada.json"),
+            "captura": str(tmp_path / "nada.png"),
+        }
+    )
     assert out.startswith("ERROR:")
 
 
 def test_resumen_diff_legible() -> None:
-    doc = {"source": "x.png", "campos": {
-        "ev_key_to_fill": {"valor": 2.0},
-        "haze": {"valor": {"dark_channel_p90": 0.3}},
-    }}
+    doc = {
+        "source": "x.png",
+        "campos": {
+            "ev_key_to_fill": {"valor": 2.0},
+            "haze": {"valor": {"dark_channel_p90": 0.3}},
+        },
+    }
     d = fotometria.diff_lighting_docs(doc, doc)
     txt = fotometria.resumen_diff(d)
     assert txt.startswith("DIFF LIGHTING — veredicto: PASS")

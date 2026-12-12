@@ -29,9 +29,7 @@ def wired(home: Path, tmp_path: Path):
     roots = default_skill_roots(tmp_path / "proj", [])
     lib = SkillLibrary(roots)
     uroot = user_skill_root(roots)
-    tools = make_skill_authoring_tools(
-        lib, uroot, {"session_id": "sess-A", "cwd": str(tmp_path)}
-    )
+    tools = make_skill_authoring_tools(lib, uroot, {"session_id": "sess-A", "cwd": str(tmp_path)})
     return lib, uroot, {t.name: t for t in tools}
 
 
@@ -81,8 +79,10 @@ class TestPromocionVerificada:
         )
         out = await tools["skill_manage"].run(
             {
-                "action": "patch", "name": "promo",
-                "old_string": "base", "new_string": "v2",
+                "action": "patch",
+                "name": "promo",
+                "old_string": "base",
+                "new_string": "v2",
                 "verified": True,
             }
         )
@@ -109,9 +109,7 @@ class TestPromocionVerificada:
         await tools["skill_manage"].run(
             {"action": "create", "name": "ed", "description": "d", "content": "b"}
         )
-        await tools["skill_manage"].run(
-            {"action": "edit", "name": "ed", "content": "cuerpo nuevo"}
-        )
+        await tools["skill_manage"].run({"action": "edit", "name": "ed", "content": "cuerpo nuevo"})
         sk = lib.get("ed")
         assert sk is not None
         assert sk.status == "unverified"
@@ -128,7 +126,8 @@ class TestVisibilidadInjector:
         lib, uroot, tools = wired
         await tools["skill_manage"].run(
             {
-                "action": "create", "name": "con-trigger",
+                "action": "create",
+                "name": "con-trigger",
                 "description": "d",
                 "content": "pasos probados del dominio",
             }
@@ -163,8 +162,13 @@ class TestLintAdvisory:
             {"action": "create", "name": "ok", "description": "d", "content": "cuerpo-base"}
         )
         out = await tools["skill_manage"].run(
-            {"action": "patch", "name": "ok", "old_string": "cuerpo-base",
-             "new_string": "cuerpo-v2", "verified": True}
+            {
+                "action": "patch",
+                "name": "ok",
+                "old_string": "cuerpo-base",
+                "new_string": "cuerpo-v2",
+                "verified": True,
+            }
         )
         assert out.startswith("OK")
         assert lint_unverified_skills(lib) == []

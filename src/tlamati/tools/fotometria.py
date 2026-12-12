@@ -69,11 +69,13 @@ def linear_to_srgb(c: ArrayLike) -> NDArray[np.float64]:
     return np.asarray(out, dtype=np.float64)
 
 
-_M_RGB2XYZ = np.array([
-    [0.4124564, 0.3575761, 0.1804375],
-    [0.2126729, 0.7151522, 0.0721750],
-    [0.0193339, 0.1191920, 0.9503041],
-])
+_M_RGB2XYZ = np.array(
+    [
+        [0.4124564, 0.3575761, 0.1804375],
+        [0.2126729, 0.7151522, 0.0721750],
+        [0.0193339, 0.1191920, 0.9503041],
+    ]
+)
 
 
 def mccamy_cct(mean_rgb_0_255: ArrayLike) -> float | None:
@@ -115,13 +117,18 @@ def ev_key_to_fill(luma: NDArray[np.float64]) -> dict[str, Any]:
     p10 = max(p10, 1.0)
     ev = math.log2(p90 / p10)
     return campo(
-        round(ev, 2), "EV (log2)", "A",
+        round(ev, 2),
+        "EV (log2)",
+        "A",
         f"log2(p90_luma/p10_luma) con luma Rec709; p90={p90:.1f}, p10={p10:.1f} (0-255)",
     )
 
 
 def _cct_ventana(
-    arr: NDArray[np.uint8], luma: NDArray[np.float64], lo: float, hi: float,
+    arr: NDArray[np.uint8],
+    luma: NDArray[np.float64],
+    lo: float,
+    hi: float,
     excluir_quemados: bool = True,
 ) -> tuple[float | None, str]:
     """Media RGB lineal de píxeles en percentil de luma [lo,hi] -> CCT McCamy."""
@@ -151,12 +158,15 @@ def cct_dual(
     if hi is None:
         hi_c = campo(None, "K", "A", " highlights: " + m_hi)
         hi_c["motivo_null"] = (
-            m_hi.split("—")[-1].strip() if "—" in m_hi
+            m_hi.split("—")[-1].strip()
+            if "—" in m_hi
             else "muestra insuficiente o fuera de rango McCamy"
         )
     else:
         hi_c = campo(
-            round(hi), "K", "A",
+            round(hi),
+            "K",
+            "A",
             "McCammy sobre locus planckiano, RGB linealizado, " + m_hi,
         )
     if mid is None:
@@ -164,7 +174,9 @@ def cct_dual(
         mid_c["motivo_null"] = "muestra insuficiente o fuera de rango McCamy"
     else:
         mid_c = campo(
-            round(mid), "K", "A",
+            round(mid),
+            "K",
+            "A",
             "McCammy sobre locus planckiano, RGB linealizado, " + m_mid,
         )
     return hi_c, mid_c
@@ -185,9 +197,7 @@ def tintes(arr: NDArray[np.uint8], luma: NDArray[np.float64]) -> dict[str, dict[
             continue
         mean = np.asarray(arr[mask].mean(axis=0), dtype=np.float64)
         lum_media = 0.2126 * mean[0] + 0.7152 * mean[1] + 0.0722 * mean[2]
-        norm = (
-            [round(float(v / lum_media), 3) for v in mean] if lum_media > 0 else None
-        )
+        norm = [round(float(v / lum_media), 3) for v in mean] if lum_media > 0 else None
         rb = round(float(mean[0] / mean[2]), 3) if mean[2] > 0 else 9.9
         out[nombre] = campo(
             {
@@ -195,7 +205,8 @@ def tintes(arr: NDArray[np.uint8], luma: NDArray[np.float64]) -> dict[str, dict[
                 "rgb_normalizado_a_luma": norm,
                 "r_b": rb,
             },
-            "RGB 0-255 + cocientes", "A",
+            "RGB 0-255 + cocientes",
+            "A",
             f"media RGB de píxeles en luma p{lo}-p{hi}; normalizado = RGB/luma_media "
             "(1.0=neutro); R/B como s23",
         )
@@ -206,11 +217,16 @@ def vignette(luma: NDArray[np.float64]) -> dict[str, Any]:
     h, w = luma.shape
     cy, cx = int(h * 0.375), int(w * 0.375)
     ch, cw = int(h * 0.25), int(w * 0.25)
-    centro = float(luma[cy:cy + ch, cx:cx + cw].mean())
+    centro = float(luma[cy : cy + ch, cx : cx + cw].mean())
     e, f = int(h * 0.15), int(w * 0.15)
-    esquinas = np.concatenate([
-        luma[:e, :f].ravel(), luma[:e, w - f:].ravel(),
-        luma[h - e:, :f].ravel(), luma[h - e:, w - f:].ravel()])
+    esquinas = np.concatenate(
+        [
+            luma[:e, :f].ravel(),
+            luma[:e, w - f :].ravel(),
+            luma[h - e :, :f].ravel(),
+            luma[h - e :, w - f :].ravel(),
+        ]
+    )
     cm = float(esquinas.mean())
     if centro <= 0:
         return campo(None, "-", "A", "luma centro = 0, no evaluable")
@@ -223,7 +239,8 @@ def vignette(luma: NDArray[np.float64]) -> dict[str, Any]:
         # escena SÍ lo recupera. Confianza B y ratio crudo expuesto.
         return campo(
             {"vignette_intensity_sugerida": val, "ratio_esquinas_centro": round(ratio, 4)},
-            "adimensional", "B",
+            "adimensional",
+            "B",
             f"1 - luma_media_4_esquinas({cm:.1f}) / luma_centro_25%({centro:.1f}), "
             "clamp 0-0.6. ADVERTENCIA: esquinas más claras que el centro (ratio>=1) "
             "=> contenido de escena domina sobre el vignette óptico; usar solo en "
@@ -231,7 +248,8 @@ def vignette(luma: NDArray[np.float64]) -> dict[str, Any]:
         )
     return campo(
         {"vignette_intensity_sugerida": val, "ratio_esquinas_centro": round(ratio, 4)},
-        "adimensional", "A",
+        "adimensional",
+        "A",
         f"1 - luma_media_4_esquinas({cm:.1f}) / luma_centro_25%({centro:.1f}), clamp 0-0.6",
     )
 
@@ -248,10 +266,18 @@ def puntos_negro_blanco(
     else:
         toe = "FilmToe alto / negro levantado (look editorial, ~0.05-0.15)"
     slope = "FilmSlope normal" if wp > 240 else f"FilmSlope suave (blanco max {wp:.0f}, techo bajo)"
-    negro = campo(round(bp, 1), "luma 0-255 (p0.5)", "A",
-                  "percentil 0.5 del histograma de luma Rec709; " + toe)
-    blanco = campo(round(wp, 1), "luma 0-255 (p99.5)", "A",
-                   "percentil 99.5 del histograma de luma Rec709; " + slope)
+    negro = campo(
+        round(bp, 1),
+        "luma 0-255 (p0.5)",
+        "A",
+        "percentil 0.5 del histograma de luma Rec709; " + toe,
+    )
+    blanco = campo(
+        round(wp, 1),
+        "luma 0-255 (p99.5)",
+        "A",
+        "percentil 99.5 del histograma de luma Rec709; " + slope,
+    )
     negro["sugerencia_film_toe"] = toe
     blanco["sugerencia_film_slope"] = slope
     return negro, blanco
@@ -267,9 +293,14 @@ def bloom(arr: NDArray[np.uint8], luma: NDArray[np.float64]) -> dict[str, Any]:
     n_hi = int(mask.sum())
     if n_hi < 25:
         return campo(
-            {"highlights_quemados_px": n_hi, "spill": None,
-             "bloom_intensity_sugerida": None, "bloom_threshold_sugerido": None},
-            "adimensional", "A",
+            {
+                "highlights_quemados_px": n_hi,
+                "spill": None,
+                "bloom_intensity_sugerida": None,
+                "bloom_threshold_sugerido": None,
+            },
+            "adimensional",
+            "A",
             f"sin blobs de highlights quemados (luma>=250, área>=25px; hallados {n_hi} px "
             "dispersos = ruido): no hay fuente de bloom que medir en esta imagen. "
             "MEDIDO P2: capturas UE con AE clamp tienen white point ~233 y NUNCA queman; "
@@ -281,9 +312,14 @@ def bloom(arr: NDArray[np.uint8], luma: NDArray[np.float64]) -> dict[str, Any]:
     base_mask = ~np.asarray(m_img.filter(ImageFilter.MaxFilter(31)), dtype=bool)
     if int(halo.sum()) < 25 or int(base_mask.sum()) < 25:
         return campo(
-            {"highlights_quemados_px": n_hi, "spill": None,
-             "bloom_intensity_sugerida": None, "bloom_threshold_sugerido": None},
-            "adimensional", "A",
+            {
+                "highlights_quemados_px": n_hi,
+                "spill": None,
+                "bloom_intensity_sugerida": None,
+                "bloom_threshold_sugerido": None,
+            },
+            "adimensional",
+            "A",
             "máscara de highlights cubre casi toda la imagen; halo no medible",
         )
     halo_mean = float(luma[halo].mean())
@@ -292,13 +328,16 @@ def bloom(arr: NDArray[np.uint8], luma: NDArray[np.float64]) -> dict[str, Any]:
     intensidad = round(min(1.0, spill * 2.5), 3)
     thr = round(pct(luma, 95) / 255.0, 3)
     return campo(
-        {"highlights_quemados_px": n_hi,
-         "spill": round(spill, 4),
-         "luma_media_halo": round(halo_mean, 1),
-         "luma_base_mediana": round(base, 1),
-         "bloom_intensity_sugerida": intensidad,
-         "bloom_threshold_sugerido": thr},
-        "adimensional (spill 0-1)", "A",
+        {
+            "highlights_quemados_px": n_hi,
+            "spill": round(spill, 4),
+            "luma_media_halo": round(halo_mean, 1),
+            "luma_base_mediana": round(base, 1),
+            "bloom_intensity_sugerida": intensidad,
+            "bloom_threshold_sugerido": thr,
+        },
+        "adimensional (spill 0-1)",
+        "A",
         "halo = anillo dilatado 15px alrededor de blobs luma>=250 (PIL MaxFilter); "
         "spill=(media_halo-mediana_base)/255; intensidad=min(1, spill*2.5) — mapeo lineal "
         "declarado; threshold=p95_luma/255",
@@ -325,9 +364,13 @@ def penumbra(luma: NDArray[np.float64]) -> dict[str, Any]:
     rng = hi - lo
     if rng < 30:
         return campo(
-            {"transition_px": None, "banda": "sin_borde_luz_sombra_claro",
-             "source_angle_sugerido": None},
-            "px (a resolución de trabajo)", "B",
+            {
+                "transition_px": None,
+                "banda": "sin_borde_luz_sombra_claro",
+                "source_angle_sugerido": None,
+            },
+            "px (a resolución de trabajo)",
+            "B",
             f"rango de luma en perfil medio insuficiente ({rng:.0f}/255); "
             "no hay transición medible",
         )
@@ -348,9 +391,9 @@ def penumbra(luma: NDArray[np.float64]) -> dict[str, Any]:
     else:
         banda, sa = "difuso (nublado)", "SourceAngle ~8-20 deg + más peso a SkyLight"
     return campo(
-        {"transition_px": width, "eje_medido": eje, "banda": banda,
-         "source_angle_sugerido": sa},
-        "px 25%-75% del perfil medio de luma", "B",
+        {"transition_px": width, "eje_medido": eje, "banda": banda, "source_angle_sugerido": sa},
+        "px 25%-75% del perfil medio de luma",
+        "B",
         "ancho de transición 25-75% sobre el perfil medio de luma del eje dominante; "
         "mapeo px->grados HEURÍSTICO (depende de resolución/distancia) -> salida en bandas. "
         f"Resolución de trabajo max_side={MAX_SIDE}",
@@ -360,8 +403,7 @@ def penumbra(luma: NDArray[np.float64]) -> dict[str, Any]:
 def roughness(luma: NDArray[np.float64]) -> dict[str, Any]:
     p99, p90 = pct(luma, 99), max(pct(luma, 90), 1.0)
     spec = p99 / p90
-    lap = (4 * luma[1:-1, 1:-1] - luma[:-2, 1:-1] - luma[2:, 1:-1]
-           - luma[1:-1, :-2] - luma[1:-1, 2:])
+    lap = 4 * luma[1:-1, 1:-1] - luma[:-2, 1:-1] - luma[2:, 1:-1] - luma[1:-1, :-2] - luma[1:-1, 2:]
     hf = float(lap.std() / 255.0)
     if spec >= 1.2 and hf >= 0.08:
         banda = "pulido (roughness ~0.15) + Lumen Reflections alto"
@@ -371,7 +413,8 @@ def roughness(luma: NDArray[np.float64]) -> dict[str, Any]:
         banda = "medio (roughness ~0.35)"
     return campo(
         {"spec_ratio_p99_p90": round(spec, 3), "hf_energy": round(hf, 4), "banda": banda},
-        "cociente + energía HF normalizada", "B",
+        "cociente + energía HF normalizada",
+        "B",
         "spec_ratio=p99/p90 de luma (roll-off especular); hf_energy=std(Laplaciano)/255; "
         "umbrales de banda declarados (1.2/0.08/1.08), calibración real en P2",
     )
@@ -380,9 +423,7 @@ def roughness(luma: NDArray[np.float64]) -> dict[str, Any]:
 def haze(arr: NDArray[np.uint8]) -> dict[str, Any]:
     """Dark channel prior: min por canal, filtro mínimo 15x15, percentil 90."""
     dark = arr.min(axis=2).astype(np.uint8)
-    dc = np.asarray(
-        Image.fromarray(dark, "L").filter(ImageFilter.MinFilter(15)), dtype=np.float64
-    )
+    dc = np.asarray(Image.fromarray(dark, "L").filter(ImageFilter.MinFilter(15)), dtype=np.float64)
     idx = pct(dc, 90) / 255.0
     if idx < 0.12:
         banda = "despejado"
@@ -393,7 +434,8 @@ def haze(arr: NDArray[np.uint8]) -> dict[str, Any]:
         banda, fog = "haze denso", "HeightFog.Density ~0.05+ + VolumetricScatteringIntensity medio"
     return campo(
         {"dark_channel_p90": round(idx, 4), "banda": banda, "fog_sugerido": fog},
-        "índice 0-1 (dark channel prior)", "B",
+        "índice 0-1 (dark channel prior)",
+        "B",
         "min(R,G,B) por píxel -> MinFilter 15x15 -> p90/255. CONFIANZA BAJA real: sin "
         "profundidad no hay caída contra distancia; el fog aplicado debe validarse A/B "
         "en editor",
@@ -425,9 +467,15 @@ def sun_direction(luma: NDArray[np.float64]) -> dict[str, Any]:
     else:
         elev = None
     c = campo(
-        {"side": side, "dx_normalizado": round(dx, 4), "dy_normalizado": round(dy, 4),
-         "elevation_class": elev, "azimut_geografico": None},
-        "dirección en pantalla (adimensional)", "C",
+        {
+            "side": side,
+            "dx_normalizado": round(dx, 4),
+            "dy_normalizado": round(dy, 4),
+            "elevation_class": elev,
+            "azimut_geografico": None,
+        },
+        "dirección en pantalla (adimensional)",
+        "C",
         "centroide ponderado por luma vs centro geométrico. NO DETERMINISTA para azimut "
         "geográfico desde una sola foto: requiere orientación de cámara. Usar Sun Position "
         "Calculator, o CaptureViewport sobre captura de Unreal para reconstruir el vector "
@@ -498,12 +546,14 @@ def resumen_humano(r: dict[str, Any]) -> str:
     vig_txt = "null" if vig is None else _txt(vig.get("vignette_intensity_sugerida"))
     bl = v("bloom")
     bl_txt = (
-        "null (sin quemados)" if bl is None or bl.get("spill") is None
+        "null (sin quemados)"
+        if bl is None or bl.get("spill") is None
         else _txt(bl.get("bloom_intensity_sugerida"))
     )
     pen = v("penumbra")
     pen_txt = (
-        "sin borde medible" if pen is None or pen.get("banda") == "sin_borde_luz_sombra_claro"
+        "sin borde medible"
+        if pen is None or pen.get("banda") == "sin_borde_luz_sombra_claro"
         else _txt(pen.get("banda"))
     )
     ro = v("roughness")
@@ -518,18 +568,21 @@ def resumen_humano(r: dict[str, Any]) -> str:
     dims = f"{r['source_dims'][0]}x{r['source_dims'][1]}"
     pdims = f"{r['processed_dims'][0]}x{r['processed_dims'][1]}"
     nombre = Path(str(r["source"])).name
-    return "\n".join([
-        f"FOTOMETRÍA — {nombre} ({dims} -> trabajo {pdims})",
-        f"EV key->fill: {_txt(v('ev_key_to_fill'))} ({conf('ev_key_to_fill')})",
-        f"CCT highlights: {cct_txt('cct_highlights')} | CCT midtones: {cct_txt('cct_midtones')}",
-        f"Black point: {_txt(v('black_point'))} | White point: {_txt(v('white_point'))}",
-        f"Tinte R/B sombras: {ts_txt} | altas: {th_txt}",
-        f"Vignette sugerido: {vig_txt} | Bloom intensidad: {bl_txt}",
-        f"Penumbra: {pen_txt} ({conf('penumbra')})",
-        f"Roughness: {ro_txt} | Haze: {hz_txt} ({conf('haze')})",
-        f"Sol (pantalla): {sd_txt} ({conf('sun_direction')})",
-        "Advertencia: sRGB 8-bit tonemapeado, NO radiometría; validar A/B en editor.",
-    ])
+    return "\n".join(
+        [
+            f"FOTOMETRÍA — {nombre} ({dims} -> trabajo {pdims})",
+            f"EV key->fill: {_txt(v('ev_key_to_fill'))} ({conf('ev_key_to_fill')})",
+            f"CCT highlights: {cct_txt('cct_highlights')}"
+            f" | CCT midtones: {cct_txt('cct_midtones')}",
+            f"Black point: {_txt(v('black_point'))} | White point: {_txt(v('white_point'))}",
+            f"Tinte R/B sombras: {ts_txt} | altas: {th_txt}",
+            f"Vignette sugerido: {vig_txt} | Bloom intensidad: {bl_txt}",
+            f"Penumbra: {pen_txt} ({conf('penumbra')})",
+            f"Roughness: {ro_txt} | Haze: {hz_txt} ({conf('haze')})",
+            f"Sol (pantalla): {sd_txt} ({conf('sun_direction')})",
+            "Advertencia: sRGB 8-bit tonemapeado, NO radiometría; validar A/B en editor.",
+        ]
+    )
 
 
 # ================================================================ diff (P5)
@@ -537,13 +590,13 @@ def resumen_humano(r: dict[str, Any]) -> str:
 # Tolerancias medidas en P2 (evidencia/fotometria/P2_RESULTADOS.md del repo
 # puente). Las marcadas [propuesta] NO tienen ground truth contra el motor:
 # se declaran honestamente (R4) y el juez final es el ojo del fundador.
-_TOL_EV = 0.5               # [P2] ev estable entre corridas ±0.4
-_TOL_CCT_MID_REL = 0.20     # [P2] ±20% relativo + dirección obligatoria
+_TOL_EV = 0.5  # [P2] ev estable entre corridas ±0.4
+_TOL_CCT_MID_REL = 0.20  # [P2] ±20% relativo + dirección obligatoria
 _TOL_VIGNETTE_RATIO = 0.12  # [P2] sobre delta de ratio_esquinas_centro, MISMA vista
-_TOL_HAZE = 0.15            # [P2] dark_channel_p90 direccional
-_TOL_RB = 0.10              # [propuesta] tintes R/B, sin GT de P2
-_TOL_PUNTOS_LUMA = 5.0      # [propuesta] black/white point, sin GT de P2
-_TOL_BLOOM_INT = 0.20       # [propuesta] solo con spill medible en AMBOS (T168)
+_TOL_HAZE = 0.15  # [P2] dark_channel_p90 direccional
+_TOL_RB = 0.10  # [propuesta] tintes R/B, sin GT de P2
+_TOL_PUNTOS_LUMA = 5.0  # [propuesta] black/white point, sin GT de P2
+_TOL_BLOOM_INT = 0.20  # [propuesta] solo con spill medible en AMBOS (T168)
 
 
 def _fila(
@@ -555,8 +608,7 @@ def _fila(
     tolerancia: str | None = None,
     nota: str = "",
 ) -> dict[str, Any]:
-    fila: dict[str, Any] = {"campo": campo, "estado": estado,
-                            "referencia": ref, "captura": cap}
+    fila: dict[str, Any] = {"campo": campo, "estado": estado, "referencia": ref, "captura": cap}
     if delta is not None:
         fila["delta"] = delta
     if tolerancia is not None:
@@ -574,8 +626,12 @@ def _valor(campos: dict[str, Any], nombre: str) -> Any:
 
 
 def _cmp_num(
-    campo: str, cr: dict[str, Any], cc: dict[str, Any], tol: float,
-    etiqueta_tol: str, extractor: Any = None,
+    campo: str,
+    cr: dict[str, Any],
+    cc: dict[str, Any],
+    tol: float,
+    etiqueta_tol: str,
+    extractor: Any = None,
 ) -> dict[str, Any]:
     """Compara un escalar numérico (o un subvalor vía extractor) con ±tol."""
     a, b = _valor(cr, campo), _valor(cc, campo)
@@ -583,26 +639,32 @@ def _cmp_num(
         a = extractor(a) if isinstance(a, dict) else None
         b = extractor(b) if isinstance(b, dict) else None
     if not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
-        return _fila(campo, "SKIPPED", a, b,
-                     nota="valor null/no medible en referencia o captura "
-                          "(anti-vacuidad: no se da PASS por no-medirse)")
+        return _fila(
+            campo,
+            "SKIPPED",
+            a,
+            b,
+            nota="valor null/no medible en referencia o captura "
+            "(anti-vacuidad: no se da PASS por no-medirse)",
+        )
     d = round(float(b) - float(a), 4)
     estado = "PASS" if abs(d) <= tol else "FAIL"
     return _fila(campo, estado, a, b, d, etiqueta_tol)
 
 
-def _cmp_banda(campo: str, cr: dict[str, Any], cc: dict[str, Any],
-               nota_base: str) -> dict[str, Any]:
+def _cmp_banda(
+    campo: str, cr: dict[str, Any], cc: dict[str, Any], nota_base: str
+) -> dict[str, Any]:
     """Compara la banda cualitativa (string). Sin GT numérico de P2."""
     a, b = _valor(cr, campo), _valor(cc, campo)
     ba = a.get("banda") if isinstance(a, dict) else None
     bb = b.get("banda") if isinstance(b, dict) else None
     if ba is None or bb is None:
-        return _fila(campo, "SKIPPED", ba, bb,
-                     nota="banda no medible en algún lado (anti-vacuidad)")
+        return _fila(
+            campo, "SKIPPED", ba, bb, nota="banda no medible en algún lado (anti-vacuidad)"
+        )
     estado = "PASS" if ba == bb else "FAIL"
-    return _fila(campo, estado, ba, bb, None, "banda igual (cualitativa)",
-                 nota_base)
+    return _fila(campo, estado, ba, bb, None, "banda igual (cualitativa)", nota_base)
 
 
 def diff_campos(ref: dict[str, Any], cap: dict[str, Any]) -> list[dict[str, Any]]:
@@ -613,52 +675,90 @@ def diff_campos(ref: dict[str, Any], cap: dict[str, Any]) -> list[dict[str, Any]
     filas.append(_cmp_num("ev_key_to_fill", cr, cc, _TOL_EV, f"±{_TOL_EV} EV [P2]"))
 
     # cct_highlights: SIEMPRE SKIPPED en exteriores con cielo (T167, P2).
-    filas.append(_fila(
-        "cct_highlights", "SKIPPED",
-        _valor(cr, "cct_highlights"), _valor(cc, "cct_highlights"),
-        nota="T167 [P2]: en exteriores con cielo los highlights p85-p98 son "
-             "SkyLight/Atmosphere, no el sol — no comparable"))
+    filas.append(
+        _fila(
+            "cct_highlights",
+            "SKIPPED",
+            _valor(cr, "cct_highlights"),
+            _valor(cc, "cct_highlights"),
+            nota="T167 [P2]: en exteriores con cielo los highlights p85-p98 son "
+            "SkyLight/Atmosphere, no el sol — no comparable",
+        )
+    )
 
     # cct_midtones: ±20% relativo + dirección obligatoria (P2).
     a, b = _valor(cr, "cct_midtones"), _valor(cc, "cct_midtones")
     if a is None or b is None or float(a) == 0:
-        filas.append(_fila("cct_midtones", "SKIPPED", a, b,
-                           nota="CCT null en algún lado (anti-vacuidad)"))
+        filas.append(
+            _fila("cct_midtones", "SKIPPED", a, b, nota="CCT null en algún lado (anti-vacuidad)")
+        )
     else:
         d = float(b) - float(a)
         rel = d / float(a)
         estado = "PASS" if abs(rel) <= _TOL_CCT_MID_REL else "FAIL"
         if d > 0:
-            direccion = ("captura con CCT más ALTO (más fría): bajar Temperature "
-                         "del sol para converger")
+            direccion = (
+                "captura con CCT más ALTO (más fría): bajar Temperature del sol para converger"
+            )
         elif d < 0:
-            direccion = ("captura con CCT más BAJO (más cálida): subir Temperature "
-                         "del sol para converger")
+            direccion = (
+                "captura con CCT más BAJO (más cálida): subir Temperature del sol para converger"
+            )
         else:
             direccion = "idéntico"
-        filas.append(_fila("cct_midtones", estado, a, b, round(d),
-                           f"±{_TOL_CCT_MID_REL:.0%} relativo + dirección [P2]",
-                           f"{rel:+.1%}; {direccion}"))
+        filas.append(
+            _fila(
+                "cct_midtones",
+                estado,
+                a,
+                b,
+                round(d),
+                f"±{_TOL_CCT_MID_REL:.0%} relativo + dirección [P2]",
+                f"{rel:+.1%}; {direccion}",
+            )
+        )
 
     for campo, clave in (("tint_shadows", "r_b"), ("tint_highlights", "r_b")):
-        filas.append(_cmp_num(
-            campo, cr, cc, _TOL_RB,
-            f"±{_TOL_RB} sobre R/B [propuesta, sin GT de P2]",
-            extractor=lambda v, k=clave: v.get(k)))
+        filas.append(
+            _cmp_num(
+                campo,
+                cr,
+                cc,
+                _TOL_RB,
+                f"±{_TOL_RB} sobre R/B [propuesta, sin GT de P2]",
+                extractor=lambda v, k=clave: v.get(k),
+            )
+        )
 
-    filas.append(_cmp_num(
-        "vignette", cr, cc, _TOL_VIGNETTE_RATIO,
-        f"±{_TOL_VIGNETTE_RATIO} sobre ratio_esquinas_centro, MISMA vista [P2]",
-        extractor=lambda v: v.get("ratio_esquinas_centro")))
+    filas.append(
+        _cmp_num(
+            "vignette",
+            cr,
+            cc,
+            _TOL_VIGNETTE_RATIO,
+            f"±{_TOL_VIGNETTE_RATIO} sobre ratio_esquinas_centro, MISMA vista [P2]",
+            extractor=lambda v: v.get("ratio_esquinas_centro"),
+        )
+    )
 
-    filas.append(_cmp_num(
-        "black_point", cr, cc, _TOL_PUNTOS_LUMA,
-        f"±{_TOL_PUNTOS_LUMA:.0f} luma [propuesta, no calibrada contra motor]",
-    ))
-    filas.append(_cmp_num(
-        "white_point", cr, cc, _TOL_PUNTOS_LUMA,
-        f"±{_TOL_PUNTOS_LUMA:.0f} luma [propuesta, no calibrada contra motor]",
-    ))
+    filas.append(
+        _cmp_num(
+            "black_point",
+            cr,
+            cc,
+            _TOL_PUNTOS_LUMA,
+            f"±{_TOL_PUNTOS_LUMA:.0f} luma [propuesta, no calibrada contra motor]",
+        )
+    )
+    filas.append(
+        _cmp_num(
+            "white_point",
+            cr,
+            cc,
+            _TOL_PUNTOS_LUMA,
+            f"±{_TOL_PUNTOS_LUMA:.0f} luma [propuesta, no calibrada contra motor]",
+        )
+    )
 
     # bloom: solo validable si AMBOS tienen spill no-null (T168: AE clamp nunca
     # quema píxeles; sin quemados no hay fuente de bloom que medir).
@@ -666,58 +766,112 @@ def diff_campos(ref: dict[str, Any], cap: dict[str, Any]) -> list[dict[str, Any]
     sp_r = bl_r.get("spill") if isinstance(bl_r, dict) else None
     sp_c = bl_c.get("spill") if isinstance(bl_c, dict) else None
     if sp_r is None or sp_c is None:
-        filas.append(_fila(
-            "bloom", "SKIPPED", sp_r, sp_c,
-            nota="T168 [P2]: sin highlights quemados medibles (spill null) en "
-                 "referencia o captura — con AE clamp el editor NUNCA quema; "
-                 "bloom solo validable con referencia que queme o A/B en editor"))
+        filas.append(
+            _fila(
+                "bloom",
+                "SKIPPED",
+                sp_r,
+                sp_c,
+                nota="T168 [P2]: sin highlights quemados medibles (spill null) en "
+                "referencia o captura — con AE clamp el editor NUNCA quema; "
+                "bloom solo validable con referencia que queme o A/B en editor",
+            )
+        )
     else:
         i_r = bl_r.get("bloom_intensity_sugerida")
         i_c = bl_c.get("bloom_intensity_sugerida")
         d = round(float(i_c) - float(i_r), 4)
         estado = "PASS" if abs(d) <= _TOL_BLOOM_INT else "FAIL"
-        filas.append(_fila("bloom", estado, i_r, i_c, d,
-                           f"±{_TOL_BLOOM_INT} sobre intensidad sugerida "
-                           "[propuesta, P2 no pudo validar bloom contra motor]"))
+        filas.append(
+            _fila(
+                "bloom",
+                estado,
+                i_r,
+                i_c,
+                d,
+                f"±{_TOL_BLOOM_INT} sobre intensidad sugerida "
+                "[propuesta, P2 no pudo validar bloom contra motor]",
+            )
+        )
 
-    filas.append(_cmp_banda(
-        "penumbra", cr, cc,
-        "banda SourceAngle comparada cualitativamente; T169: SourceAngle no "
-        "seteable por MCP — juez final = ojo del fundador (R4)"))
-    filas.append(_cmp_banda(
-        "roughness", cr, cc,
-        "[propuesta] banda→multiplicador MI_* sin calibrar; validar A/B"))
+    filas.append(
+        _cmp_banda(
+            "penumbra",
+            cr,
+            cc,
+            "banda SourceAngle comparada cualitativamente; T169: SourceAngle no "
+            "seteable por MCP — juez final = ojo del fundador (R4)",
+        )
+    )
+    filas.append(
+        _cmp_banda(
+            "roughness", cr, cc, "[propuesta] banda→multiplicador MI_* sin calibrar; validar A/B"
+        )
+    )
 
     # haze: dark_channel_p90 direccional ±0.15 (P2).
     hz_r, hz_c = _valor(cr, "haze"), _valor(cc, "haze")
     dc_r = hz_r.get("dark_channel_p90") if isinstance(hz_r, dict) else None
     dc_c = hz_c.get("dark_channel_p90") if isinstance(hz_c, dict) else None
     if dc_r is None or dc_c is None:
-        filas.append(_fila("haze", "SKIPPED", dc_r, dc_c,
-                           nota="dark_channel null en algún lado (anti-vacuidad)"))
+        filas.append(
+            _fila(
+                "haze",
+                "SKIPPED",
+                dc_r,
+                dc_c,
+                nota="dark_channel null en algún lado (anti-vacuidad)",
+            )
+        )
     else:
         d = round(float(dc_c) - float(dc_r), 4)
         estado = "PASS" if abs(d) <= _TOL_HAZE else "FAIL"
-        direccion = ("captura con MÁS haze (bajar FogDensity)" if d > 0
-                     else "captura con MENOS haze (subir FogDensity)" if d < 0
-                     else "idéntico")
-        filas.append(_fila("haze", estado, dc_r, dc_c, d,
-                           f"±{_TOL_HAZE} dark_channel_p90, direccional [P2]",
-                           direccion))
+        direccion = (
+            "captura con MÁS haze (bajar FogDensity)"
+            if d > 0
+            else "captura con MENOS haze (subir FogDensity)"
+            if d < 0
+            else "idéntico"
+        )
+        filas.append(
+            _fila(
+                "haze",
+                estado,
+                dc_r,
+                dc_c,
+                d,
+                f"±{_TOL_HAZE} dark_channel_p90, direccional [P2]",
+                direccion,
+            )
+        )
 
     # sun_direction: cualitativo, confianza C (sin GT de P2).
     sd_r, sd_c = _valor(cr, "sun_direction"), _valor(cc, "sun_direction")
     side_r = sd_r.get("side") if isinstance(sd_r, dict) else None
     side_c = sd_c.get("side") if isinstance(sd_c, dict) else None
     if side_r is None or side_c is None:
-        filas.append(_fila("sun_direction", "SKIPPED", side_r, side_c,
-                           nota="side no medible en algún lado (anti-vacuidad)"))
+        filas.append(
+            _fila(
+                "sun_direction",
+                "SKIPPED",
+                side_r,
+                side_c,
+                nota="side no medible en algún lado (anti-vacuidad)",
+            )
+        )
     else:
-        filas.append(_fila(
-            "sun_direction", "PASS" if side_r == side_c else "FAIL",
-            side_r, side_c, None, "side igual (cualitativa)",
-            "[propuesta] confianza C: solo indicio en pantalla, azimut no "
-            "recuperable; juez = Sun Position Calculator / fundador"))
+        filas.append(
+            _fila(
+                "sun_direction",
+                "PASS" if side_r == side_c else "FAIL",
+                side_r,
+                side_c,
+                None,
+                "side igual (cualitativa)",
+                "[propuesta] confianza C: solo indicio en pantalla, azimut no "
+                "recuperable; juez = Sun Position Calculator / fundador",
+            )
+        )
     return filas
 
 
@@ -816,12 +970,16 @@ def _parsear_tsv(tsv: str) -> tuple[str, list[dict[str, Any]]]:
             linea_actual = []
         clave_previa = clave
         linea_actual.append(texto)
-        palabras.append({
-            "text": texto,
-            "left": int(cols[6]), "top": int(cols[7]),
-            "width": int(cols[8]), "height": int(cols[9]),
-            "conf": round(conf, 1),
-        })
+        palabras.append(
+            {
+                "text": texto,
+                "left": int(cols[6]),
+                "top": int(cols[7]),
+                "width": int(cols[8]),
+                "height": int(cols[9]),
+                "conf": round(conf, 1),
+            }
+        )
     if linea_actual:
         lineas.append(" ".join(linea_actual))
     return "\n".join(lineas), palabras
@@ -831,10 +989,7 @@ async def _ocr_tesseract(path: Path, workdir: Path) -> str:
     """Corre tesseract con preproceso plano-aware. Devuelve la salida del tool
     (texto + bboxes) o "ERROR: ..." honesto. Nunca lanza."""
     if shutil.which("tesseract") is None:
-        return (
-            "ERROR: tesseract no instalado; "
-            "`sudo apt install tesseract-ocr tesseract-ocr-spa`"
-        )
+        return "ERROR: tesseract no instalado; `sudo apt install tesseract-ocr tesseract-ocr-spa`"
     try:
         with Image.open(path) as im:
             proc_im, scale = _preproceso_plano(im)
@@ -850,8 +1005,11 @@ async def _ocr_tesseract(path: Path, workdir: Path) -> str:
         # máscara de texto del analizador (handoff §3).
         args_base = ["tesseract", tmp_path, "stdout", "tsv", "--psm", "11"]
         proc = await asyncio.create_subprocess_exec(
-            *args_base, "-l", "spa+eng",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            *args_base,
+            "-l",
+            "spa+eng",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
         try:
             stdout, stderr = await asyncio.wait_for(
@@ -865,7 +1023,8 @@ async def _ocr_tesseract(path: Path, workdir: Path) -> str:
             # spa+eng puede no estar instalado; reintentar sin -l (idioma default).
             proc2 = await asyncio.create_subprocess_exec(
                 *args_base,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
             try:
                 stdout, stderr2 = await asyncio.wait_for(
@@ -895,7 +1054,8 @@ async def _ocr_tesseract(path: Path, workdir: Path) -> str:
     truncadas = palabras[:_MAX_BBOXES]
     marcador = (
         f"\n... [{len(palabras) - _MAX_BBOXES} bboxes más truncadas]"
-        if len(palabras) > _MAX_BBOXES else ""
+        if len(palabras) > _MAX_BBOXES
+        else ""
     )
     header = (
         f"OCR (tesseract, psm 11) — {len(palabras)} palabras. "
@@ -903,9 +1063,7 @@ async def _ocr_tesseract(path: Path, workdir: Path) -> str:
         "dividir entre scale para mapear)."
     )
     return (
-        f"{header}\n{texto}\n---\nBBOXES:\n"
-        + json.dumps(truncadas, ensure_ascii=False)
-        + marcador
+        f"{header}\n{texto}\n---\nBBOXES:\n" + json.dumps(truncadas, ensure_ascii=False) + marcador
     )
 
 

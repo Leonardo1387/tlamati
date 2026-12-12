@@ -46,9 +46,7 @@ class _FakeApp:
         return None
 
 
-async def test_tui_loads_plugins_and_passes_hooks(
-    monkeypatch, tmp_path: Path
-) -> None:
+async def test_tui_loads_plugins_and_passes_hooks(monkeypatch, tmp_path: Path) -> None:
     plugins_dir = tmp_path / "plugins"
     plugins_dir.mkdir()
     (plugins_dir / "fake_traj.py").write_text(PLUGIN_SRC, encoding="utf-8")
@@ -57,9 +55,7 @@ async def test_tui_loads_plugins_and_passes_hooks(
     mark = tmp_path / "calls.txt"
     monkeypatch.setenv("FAKE_PLUGIN_MARK", str(mark))
     headless_hooks = HookRegistry()
-    report = load_plugins(
-        headless_hooks, project_root=tmp_path, extra_dirs=[plugins_dir]
-    )
+    report = load_plugins(headless_hooks, project_root=tmp_path, extra_dirs=[plugins_dir])
     assert "fake_traj" in report.loaded
     assert headless_hooks.fire_before_tool("x", {}) is None
     assert mark.read_text().split() == ["x"]
@@ -67,9 +63,7 @@ async def test_tui_loads_plugins_and_passes_hooks(
     # --- camino TUI: run_tui_async con el MISMO extra dir -------------------
     monkeypatch.setattr(tui_app, "TlamatiApp", _FakeApp)
     _FakeApp.last_hooks = None
-    rc = await tui_app.run_tui_async(
-        no_mcp=True, plugins_extra_dirs=[plugins_dir]
-    )
+    rc = await tui_app.run_tui_async(no_mcp=True, plugins_extra_dirs=[plugins_dir])
     assert rc == 0
     hooks = _FakeApp.last_hooks
     assert isinstance(hooks, HookRegistry), "run_tui_async debe pasar hooks a la app"
@@ -86,13 +80,9 @@ async def test_tui_no_plugins_flag(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setenv("FAKE_PLUGIN_MARK", str(mark))
     monkeypatch.setattr(tui_app, "TlamatiApp", _FakeApp)
     _FakeApp.last_hooks = None
-    rc = await tui_app.run_tui_async(
-        no_mcp=True, plugins_extra_dirs=[plugins_dir], no_plugins=True
-    )
+    rc = await tui_app.run_tui_async(no_mcp=True, plugins_extra_dirs=[plugins_dir], no_plugins=True)
     assert rc == 0
     hooks = _FakeApp.last_hooks
     assert isinstance(hooks, HookRegistry), "aun con --no-plugins hay registry (audit interno)"
     assert hooks.fire_before_tool("z", {}) is None
-    assert not mark.exists(), (
-        "con no_plugins=True el discovery no debe cargar plugins de usuario"
-    )
+    assert not mark.exists(), "con no_plugins=True el discovery no debe cargar plugins de usuario"

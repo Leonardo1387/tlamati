@@ -148,9 +148,7 @@ def status_prompt_block(
         for srv, n in sorted(servers.items()):
             lines.append(f"- Servidor '{srv}' CONECTADO: {n} tools mcp_{srv}_* disponibles")
     else:
-        lines.append(
-            "- NINGÚN servidor MCP conectado. No existen tools mcp_* en esta sesión."
-        )
+        lines.append("- NINGÚN servidor MCP conectado. No existen tools mcp_* en esta sesión.")
     for srv, why in errors or []:
         lines.append(f"- Servidor '{srv}' FALLÓ: {why}")
     lines.append(
