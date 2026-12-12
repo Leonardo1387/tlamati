@@ -8,9 +8,10 @@ referencia. Uno por evento de cierre de sesión o compactación grande.
 
 - Working (por corrida): el texto del handoff que cierra una sesión
   (formato libre; primera línea = título con fase/tema).
-- Reference (every run): `HANDOFF_ICM_PASO2_3.md` — el handoff VIGENTE de
-  la adopción ICM; es el único que una sesión nueva debe leer primero
-  (junto con el skill `tlamati-harness-project`).
+- Reference (every run): `HANDOFF_ICM_CIERRE.md` — el handoff VIGENTE del
+  desarrollo (ciclo ICM cerrado el 11-dic: pasos 1-2-3 mergeados); es el
+  único que una sesión nueva debe leer primero (junto con el skill
+  `tlamati-harness-project`).
 
 No cargar: los 34 handoffs restantes de golpe; cada uno se lee solo si la
 tarea actual nombra su fase (grep por `HANDOFF_FASE_X` en los docstrings de
