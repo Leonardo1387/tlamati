@@ -74,6 +74,56 @@ verifica caminándola en frío, como un agente sin memoria
 Si un paso falla, se arregla la estructura (mover/partir archivos), no se
 explica más.
 
+## Motor ICM nativo (paso 3) — el contrato entra al prefijo
+
+Desde el paso 3, C6 (`context/routing.py`) no solo inyecta el mapa de
+workspaces: **entiende el contrato ICM.** La mecánica:
+
+1. **Detección por nombre.** Si el `context_file` del workspace activo se
+   llama exactamente `CONTEXT.md`, o hay un `CONTEXT.md` junto a él (invariante
+   4 de ICM: toda carpeta de trabajo tiene contrato), el harness lo parsea.
+   Cualquier otro nombre (`contexto.md` sin contrato hermano...) conserva el
+   comportamiento de prosa libre del paso 2 **byte a byte** (ratchet: la
+   versión `1feaea64bbb1` del fixture de prosa sigue inmóvil).
+2. **Inyección estructurada.** El contrato se inyecta en la capa 2 como
+   secciones canónicas `## Inputs` / `## Process` / `## Outputs` / `## Check`
+   (formato de `assets/templates/stage-CONTEXT.md` del skill vendored), con
+   la etiqueta `Contrato ICM del workspace (capa 2):` en el prefijo. El
+   parser es tolerante: cabeceras en inglés o español (con o sin acentos),
+   listas `-/*/1.`, cualquier nivel de encabezado.
+3. **Fail-soft, siempre.** `CONTEXT.md` ilegible, vacío o sin secciones
+   reconocibles → degradación honesta: si hay prosa de respaldo se usa la
+   prosa, se anota el porqué en `error`, y la corrida NUNCA se rompe. El
+   path-escape guard de C6 se aplica igual al contrato.
+4. **Versión.** El hash del prefijo (campo `version`) se computa sobre el
+   bloque final (contrato renderizado o prosa), así cualquier cambio de
+   contrato mueve la versión y el KV-cache se invalida de forma observable.
+
+Invariante duro (idem paso 2): **sin archivo ICM, el prefijo es
+byte-idéntico.** Demostrado por `tests/test_routing_icm.py`
+(`TestByteIdenticidadSinContrato`, ratchet literal capturado el 11-dic con
+`a077f7d`).
+
+### Walk test por workspace (motor nativo)
+
+Para verificar que un workspace real usa el motor:
+
+```bash
+# 1. el contrato existe y el parser lo reconoce (no lanza, no inventa)
+.venv/bin/python -c "
+from pathlib import Path
+from tlamati.context.routing import load_routing
+r = load_routing(Path('.'), task='TU-TAREA-AQUI')
+print('activo:', r.active.name if r.active else None)
+print('contrato:', bool(r.active and r.active.contract))
+print('error:', r.error or '—')
+"
+# 2. los links del contrato resuelven (invariante ICM)
+.venv/bin/python -I scripts/links.py
+# 3. suite verde (ratchet incluido)
+.venv/bin/pytest tests/test_routing_icm.py -q
+```
+
 ## Vendoring y licencia
 
 El skill se vendeó VERBATIM en `examples/skills/icm-architect/` el 2026-12-11

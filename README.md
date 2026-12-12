@@ -92,6 +92,14 @@ Claude models today.
   [obsidian-skills](https://github.com/obsidianmd/obsidian-skills)
   (fixture in `fixtures/agentskills_compat/`).
 - **AGENTS.md / CLAUDE.md** project instructions (cross-agent standard).
+- **Brings its own workspace methodology.** Tlamati ships **ICM**
+  (Interpretable Context Methodology) in the box — the folder structure IS
+  the agent architecture: numbered folders are the sequence, hierarchy is
+  context scoping, `CONTEXT.md` contracts are the state (inputs/process/
+  outputs/check). A workspace's `CONTEXT.md` is parsed into a structured
+  contract and injected into the context layer automatically; missing or
+  broken contracts degrade honestly, never crash. See [`docs/ICM.md`](docs/ICM.md)
+  and the vendored skill `examples/skills/icm-architect/`.
 - **Subagents** (`delegate_task`) — child is read-only by construction, depth 1,
   hard token/turn caps that block BEFORE spending.
 - **Everything-plugin hooks** (`before_tool` can only veto) + **MCP client**

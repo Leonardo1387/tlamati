@@ -25,12 +25,26 @@ Fail-soft contract: a missing/broken/unreadable routing.md degrades
 honestly (empty Routing, no prefix change, warning via `error`) and NEVER
 breaks the run. Without routing.md the prefix is byte-identical to pre-C6
 (cache sacred — baseline ratchet).
+
+ICM upgrade (paso 3, 11-dic; fundador: "implementar esta metodología"):
+when the workspace's context file is named ``CONTEXT.md`` —or lives next
+to one (ICM's folder contract)— the layer-2 injection parses it into the
+STRUCTURED contract (Inputs / Process / Outputs / Check, per
+``examples/skills/icm-architect/assets/templates/stage-CONTEXT.md``)
+instead of injecting free prose. Detection is BY NAME ONLY (exact
+``CONTEXT.md``); a ``contexto.md`` with no sibling contract keeps the
+legacy prose behavior byte-for-byte (paso-2 ratchet). A missing/empty/
+broken ``CONTEXT.md`` degrades honestly to prose + an ``error`` note,
+never injects junk, never breaks the run. The ``version`` hash folds in
+the context block (contract render or prose), so any contract change
+shifts the prefix version.
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -50,6 +64,35 @@ _HEADER_ALIASES: dict[str, str] = {
 }
 _REQUIRED_HEADERS = {"workspace", "pattern"}
 
+# ICM paso 3: el contrato (stage-CONTEXT.md del skill vendored). Detección
+# POR NOMBRE: solo un context_file llamado exactamente "CONTEXT.md" se parsea
+# como contrato; cualquier otro nombre conserva la prosa legacy byte a byte.
+_ICM_CONTEXT_NAME = "CONTEXT.md"
+_ICM_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+# Cabeceras de sección del contrato (normalizadas: minúsculas, sin acentos).
+# Aliases en español: el fundador trabaja en español; el parser las acepta.
+_ICM_SECTION_ALIASES: dict[str, str] = {
+    "inputs": "inputs",
+    "input": "inputs",
+    "entradas": "inputs",
+    "process": "process",
+    "proceso": "process",
+    "outputs": "outputs",
+    "output": "outputs",
+    "salidas": "outputs",
+    "check": "check",
+    "checks": "check",
+    "verificacion": "check",
+    "comprobacion": "check",
+}
+_ICM_SECTION_ORDER = ("inputs", "process", "outputs", "check")
+_ICM_SECTION_LABELS = {
+    "inputs": "Inputs",
+    "process": "Process",
+    "outputs": "Outputs",
+    "check": "Check",
+}
+
 
 def _normalize_header(cell: str) -> str:
     norm = cell.strip().lower()
@@ -64,6 +107,105 @@ def _split_list(cell: str) -> tuple[str, ...]:
     return tuple(p for p in items if p)
 
 
+def _strip_accents(s: str) -> str:
+    for a, b in (("á", "a"), ("é", "e"), ("í", "i"), ("ó", "o"), ("ú", "u"), ("ñ", "n")):
+        s = s.replace(a, b)
+    return s
+
+
+def parse_icm_contract(text: str) -> IcmContract:
+    """Parse un ``CONTEXT.md`` al contrato ICM (Inputs/Process/Outputs/Check).
+
+    Tolerante y fail-soft: acepta cualquier nivel de cabecera, nombres de
+    sección en inglés o español (con o sin acentos), ítems de lista
+    (-/*/1.) y líneas sueltas. Devuelve un IcmContract con ``broken=""`` si
+    reconoce al menos una sección; si no reconoce ninguna, ``empty=True`` +
+    nota honesta en ``broken``. NUNCA lanza. (Donor: stage-CONTEXT.md del
+    skill vendored ``examples/skills/icm-architect``.)"""
+    title = ""
+    sections: dict[str, list[str]] = {s: [] for s in _ICM_SECTION_ORDER}
+    current: str | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        h = _ICM_HEADING.match(line)
+        if h:
+            heading = _strip_accents(h.group(2).strip().lower().rstrip(":"))
+            if title == "" and h.group(1) == "#":
+                title = h.group(2).strip()
+            current = _ICM_SECTION_ALIASES.get(heading)
+            continue
+        if current is None:
+            continue
+        # ítem de lista (-, *, +) o numerado (1.) → contenido limpio
+        item = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line)
+        if not item:
+            continue
+        # continuación indentada de un ítem anterior → se une (contratos con
+        # listas multilínea, como los reales del repo: evals/, handoffs/...)
+        if raw[:1].isspace() and sections[current] and not re.match(r"^(?:[-*+]|\d+[.)])\s", line):
+            sections[current][-1] += " " + item
+        else:
+            sections[current].append(item)
+    filled = {s: tuple(v) for s, v in sections.items() if v}
+    return IcmContract(
+        title=title,
+        inputs=filled.get("inputs", ()),
+        process=filled.get("process", ()),
+        outputs=filled.get("outputs", ()),
+        check=filled.get("check", ()),
+        broken="" if filled else "CONTEXT.md sin secciones de contrato reconocibles",
+    )
+
+
+def render_icm_contract(c: IcmContract) -> str:
+    """El contrato como texto estructurado para la capa 2 del prefijo.
+
+    Orden canónico Inputs→Process→Outputs→Check; solo secciones con ítems.
+    (Donor: stage-CONTEXT.md). Vacío → "" (el caller decide el fallback)."""
+    parts: list[str] = []
+    if c.title:
+        parts.append(c.title)
+    sections = {"inputs": c.inputs, "process": c.process, "outputs": c.outputs, "check": c.check}
+    for key in _ICM_SECTION_ORDER:
+        items = sections[key]
+        if not items:
+            continue
+        parts.append("")
+        parts.append(f"## {_ICM_SECTION_LABELS[key]}")
+        parts.extend(f"- {it}" for it in items)
+    return "\n".join(parts).strip()
+
+
+def _append_note(err: str, note: str) -> str:
+    """Acumula notas honestas de degradación (nunca fatales)."""
+    return (err + "; " if err else "") + note
+
+
+@dataclass(frozen=True)
+class IcmContract:
+    """El contrato ICM de un workspace (stage-CONTEXT.md del skill vendored).
+
+    Solo se construye si el context_file del workspace es un ``CONTEXT.md``
+    (invariante ICM #4: toda carpeta de trabajo tiene un contrato). Campo
+    ``broken`` = nota honesta de degradación ("" = contrato íntegro). Un
+    contrato vacío/roto NO es un error de la corrida: el workspace sigue
+    activo, solo que su capa 2 queda sin contrato (fail-soft).
+    """
+
+    title: str
+    inputs: tuple[str, ...]
+    process: tuple[str, ...]
+    outputs: tuple[str, ...]
+    check: tuple[str, ...]
+    broken: str = ""
+
+    @property
+    def empty(self) -> bool:
+        return not (self.inputs or self.process or self.outputs or self.check)
+
+
 @dataclass(frozen=True)
 class Workspace:
     """One row of routing.md = one 'room' (layer 2)."""
@@ -74,6 +216,8 @@ class Workspace:
     load: tuple[str, ...] = ()  # guidance: files the model should read_file
     omit: tuple[str, ...] = ()  # guidance: paths to ignore
     skills: tuple[str, ...] = ()  # just-in-time skill allowlist (stable per run)
+    context_path: Path | None = None  # resolved path of context_file (paso 3)
+    contract: IcmContract | None = None  # ICM contract if CONTEXT.md present
 
 
 @dataclass(frozen=True)
@@ -220,6 +364,8 @@ def load_routing(cwd: Path, *, task: str = "", workspace: str = "") -> Routing:
     active, err = resolve_workspace(workspaces, task=task, forced=workspace)
 
     context_block = ""
+    contract: IcmContract | None = None
+    context_path: Path | None = None
     if active is not None and active.context_file:
         ctx_path = (project_root / active.context_file).resolve()
         try:
@@ -229,17 +375,35 @@ def load_routing(cwd: Path, *, task: str = "", workspace: str = "") -> Routing:
         except ValueError:
             in_project = False
         if not in_project:
-            err = (err + "; " if err else "") + (
-                f"contexto {active.context_file!r} está fuera del proyecto — omitido"
+            err = _append_note(
+                err, f"contexto {active.context_file!r} está fuera del proyecto — omitido"
             )
         else:
-            try:
-                context_block = ctx_path.read_text(encoding="utf-8").strip()
-            except OSError:
-                context_block = ""
-                err = (err + "; " if err else "") + (
-                    f"contexto {active.context_file!r} no legible — omitido"
-                )
+            context_path = ctx_path
+            # ICM paso 3: el contrato gana sobre la prosa libre. Existe si el
+            # context_file se llama CONTEXT.md o si hay un CONTEXT.md junto a
+            # él (invariante 4 de ICM: toda carpeta de trabajo tiene contrato).
+            contract_file = _find_contract_file(ctx_path)
+            if contract_file is not None:
+                contract = _load_contract(contract_file)
+                if contract is None:
+                    err = _append_note(
+                        err,
+                        f"contrato ICM {contract_file.name!r} ilegible o vacío — "
+                        "se degrada a prosa",
+                    )
+            if contract is not None:
+                context_block = render_icm_contract(contract)
+            else:
+                try:
+                    context_block = ctx_path.read_text(encoding="utf-8").strip()
+                except OSError:
+                    context_block = ""
+                    err = _append_note(
+                        err, f"contexto {active.context_file!r} no legible — omitido"
+                    )
+    if active is not None:
+        active = replace(active, context_path=context_path, contract=contract)
 
     table_block = _table_block(text)
     digest_src = table_block + "\x00" + (active.name if active else "") + "\x00" + context_block
@@ -254,6 +418,27 @@ def load_routing(cwd: Path, *, task: str = "", workspace: str = "") -> Routing:
         version=version,
         error=err,
     )
+
+
+def _find_contract_file(ctx_path: Path) -> Path | None:
+    """El contrato ICM del workspace: el propio context_file si se llama
+    ``CONTEXT.md``, o un ``CONTEXT.md`` junto a él (invariante 4 de ICM).
+    Ausente → None (la prosa conserva el comportamiento legacy byte a byte)."""
+    if ctx_path.name == _ICM_CONTEXT_NAME:
+        return ctx_path
+    sibling = ctx_path.parent / _ICM_CONTEXT_NAME
+    return sibling if sibling.is_file() else None
+
+
+def _load_contract(path: Path) -> IcmContract | None:
+    """Parsea el contrato; None si ilegible o sin secciones reconocibles
+    (fail-soft, nunca lanza)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    c = parse_icm_contract(text)
+    return None if c.empty else c
 
 
 def _table_block(text: str) -> str:
@@ -294,7 +479,10 @@ def render_for_prompt(routing: Routing) -> str:
         if ws.skills:
             parts.append("Skills cableadas a este workspace: " + ", ".join(ws.skills))
         if routing.context_block:
-            parts.append(f"\nContexto del workspace (capa 2):\n{routing.context_block}")
+            if ws.contract is not None:
+                parts.append(f"\nContrato ICM del workspace (capa 2):\n{routing.context_block}")
+            else:
+                parts.append(f"\nContexto del workspace (capa 2):\n{routing.context_block}")
     else:
         parts.append(
             "\nNingún workspace activo: usa el mapa para decidir qué leer (read_file) y qué omitir."
