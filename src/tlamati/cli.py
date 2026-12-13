@@ -269,6 +269,17 @@ def resolve_checkpoint_turns(cfg: dict[str, Any]) -> int:
         return 0
 
 
+def resolve_reset_recent(cfg: dict[str, Any]) -> int:
+    """Reset de ventana (12-dic): cola que sobrevive al reset tras un resumen
+    exitoso — config compaction.reset_recent (default 5; 0 = desactivado).
+    Mismo resolutor para headless y TUI (pitfall #5: límites que divergen
+    entre caras = trampa)."""
+    try:
+        return int((cfg.get("compaction") or {}).get("reset_recent", 5))
+    except (TypeError, ValueError):
+        return 5
+
+
 def resolve_quasi_stall(cfg: dict[str, Any]) -> QuasiStallConfig | None:
     """T1: config `stall.*` → QuasiStallConfig (None = desactivado).
 
@@ -1131,6 +1142,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
             CompactionConfig(
                 summary_at_tokens=resolve_summary_trigger(cfg),
                 checkpoint_turns=resolve_checkpoint_turns(cfg),
+                reset_recent=resolve_reset_recent(cfg),
             ),
             summarizer,
             # F1: los hechos cerrados de STICKY.md viajan literales en cada

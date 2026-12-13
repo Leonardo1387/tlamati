@@ -30,6 +30,21 @@ chain. If every model in the chain fails, we degrade to a budget-compaction
 window drop (donor: codex compact_token_budget.rs — sometimes a fresh window
 is cheaper than summarizing) with an HONEST marker, never a silent loss.
 
+WINDOW RESET (reset-ventana 12-dic, handoff HANDOFF_RESET_VENTANA): when the
+summary SUCCEEDS, the next window is rebuilt to ANCHOR + marker + the last
+``reset_recent`` messages (clean boundary: a cut never orphans tool results
+from the assistant call that produced them). Before the reset, a 271-turn
+session died with budget_exceeded because retain_recent=50 kept 50 untouchable
+messages in every compaction: the middle ran out to summarize and the
+untouchable tail filled the window (the TUI showed 102000→102000). The reset
+only applies on summary success; the failure path (emergency dump + honest
+window drop) is untouched.
+
+SAFETY NET (FASE 3): after a successful reset, if the budget is STILL
+exceeded (a monster tool result INSIDE the retained tail), the tool results
+in the tail are truncated to a char cap with a loud marker — the loop must
+never die with budget_exceeded because of one giant result.
+
 EMERGENCY DUMP (10-dic, incidente real: sesión Ryders perdió el hilo porque
 la cadena de resumen falló y el descarte no dejó copia): antes de descartar
 el rango medio SIN resumen, su contenido completo se vuelca a un archivo en
@@ -117,6 +132,16 @@ class CompactionConfig:
     # (SUMMARY_INSTRUCTION) convierte la compactación en handoff incremental.
     # 90 ≈ el punto donde una corrida típica toca 95-100k tokens. 0 = off.
     checkpoint_turns: int = 0  # desactivado: handoffs forzados ejecutaban instrucciones viejas
+    # Reset de ventana (handoff 12-dic): tras un resumen EXITOSO, la nueva
+    # ventana = ancla + marker + últimos reset_recent mensajes (frontera
+    # limpia). Antes, retain_recent=50 dejaba la cola intocable llenando la
+    # ventana (sesión 20261212-105039: 102000→102000, budget_exceeded).
+    # 0 = reset desactivado (comportamiento viejo: cola = retain_recent).
+    reset_recent: int = 5
+    # FASE 3: red de seguridad — si tras el reset el presupuesto SIGUE
+    # excedido (un resultado monstruoso dentro de la cola), el contenido de
+    # los tool_result de la cola se trunca a este tope de chars.
+    truncate_result_chars: int = 2000
 
 
 @dataclass(frozen=True)
@@ -146,6 +171,9 @@ class CompactionReport:
     # el resumen tiene éxito (no solo en emergencia) — copia durable en disco
     # del mismo texto que viaja en el marker.
     handoff_path: str | None = None
+    # FASE 3 (reset-ventana 12-dic): tool_result de la cola truncados por la
+    # red de seguridad (presupuesto seguía excedido tras el reset).
+    truncated: int = 0
 
 
 @runtime_checkable
@@ -246,6 +274,15 @@ def microcompact(history: Sequence[Message], config: CompactionConfig) -> tuple[
     cleared = 0
     for i, m in enumerate(history):
         tr = m.tool_result
+        # FASE 2 (reset-ventana 12-dic): los servidores MCP son re-fetchables
+        # POR DEFINICIÓN (se vuelve a llamar la tool) — cualquier tool
+        # mcp_<server>_<tool> entra al predicado sin whitelist. Los built-ins
+        # siguen gobernados por compactable_tools (donor pitfall #4239: la
+        # whitelist no se relaja, solo se extiende el criterio MCP). Evidencia
+        # del fallo: sesión 20261212-105039 murió con budget_exceeded porque
+        # resultados MCP de Unreal de 50k chars quedaron en la cola intocable
+        # (mcp_unreal_call_tool fuera de la whitelist → micro=0 eternamente).
+        tool_name = names.get(tr.tool_call_id, "") if tr is not None else ""
         if (
             i < cutoff
             and m.role == "tool"
@@ -258,7 +295,7 @@ def microcompact(history: Sequence[Message], config: CompactionConfig) -> tuple[
             # re-obtiene. Limpiar SOLO el texto dejaría el bloque de visión
             # vivo: una evicción a medias, peor que no evictar.
             and (len(tr.content) >= config.min_chars_to_clear or bool(tr.images))
-            and names.get(tr.tool_call_id, "") in config.compactable_tools
+            and (tool_name in config.compactable_tools or tool_name.startswith("mcp_"))
         ):
             m = replace(
                 m,
@@ -302,6 +339,61 @@ def _summary_message(summary: str, handoff_path: str | None = None) -> Message:
     if handoff_path:
         content += f"\n\nEl handoff completo también está en: {handoff_path}"
     return Message(role="user", content=content)
+
+
+def _tail_with_clean_boundary(history: Sequence[Message], n: int) -> tuple[int, list[Message]]:
+    """FASE 1 (reset-ventana 12-dic): los últimos ``n`` mensajes con FRONTERA
+    LIMPIA. Devuelve (start_index, cola).
+
+    Un corte a mitad de un grupo de tool_calls es una llamada inválida: los
+    providers (Anthropic y OpenAI-compat) rechazan tool results huérfanos sin
+    el assistant que los pidió. Si el corte cae DENTRO de un grupo (en un tool
+    result, o entre el assistant y alguno de sus results), retrocedemos hasta
+    incluir el assistant padre — el grupo completo viaja junto.
+
+    Nunca retrocede más allá del índice 0 (historia corta → cola = todo).
+    ``n <= 0`` → cola vacía. Los índices son válidos sobre ``history``.
+    """
+    size = len(history)
+    if n <= 0 or size == 0:
+        return size, []
+    start = max(0, size - n)
+    # Retroceder mientras el corte deje un tool result huérfano: si el mensaje
+    # en el corte ES un tool result, su assistant padre quedó fuera → incluirlo
+    # (y re-evaluar: si el padre a su vez corta a otro grupo, seguir). Un corte
+    # sobre user/assistant sin tool_calls es frontera limpia por definición.
+    while start > 0 and history[start].role == "tool":
+        start -= 1
+    return start, list(history[start:])
+
+
+# FASE 3: marker LITERAL del truncado por presupuesto — el agente sabe que el
+# dato fue cortado y cómo recuperarlo (re-leer o re-llamar la tool).
+TRUNCATED_MARKER = "[truncado por presupuesto — re-lee o re-llama la tool si necesitas el dato]"
+
+
+def _truncate_tail_results(tail: Sequence[Message], cap_chars: int) -> tuple[list[Message], int]:
+    """FASE 3 (red de seguridad): trunca el contenido de los tool_result de la
+    cola a ``cap_chars`` + marker literal. Nunca toca errores (son pequeños y
+    cargan lecciones) ni resultados ya truncados (idempotente: el marker se
+    detecta por sufijo exacto). Devuelve (nueva cola, truncados)."""
+    out: list[Message] = []
+    truncated = 0
+    for m in tail:
+        tr = m.tool_result
+        if (
+            tr is not None
+            and not tr.is_error
+            and len(tr.content) > cap_chars
+            and not tr.content.endswith(TRUNCATED_MARKER)
+        ):
+            m = replace(
+                m,
+                tool_result=replace(tr, content=tr.content[:cap_chars] + "\n" + TRUNCATED_MARKER),
+            )
+            truncated += 1
+        out.append(m)
+    return out, truncated
 
 
 def _window_drop_message(dropped: int) -> Message:
@@ -474,7 +566,19 @@ class Compactor:
             n = len(new_history)
             head_end = min(cfg.retain_first, n)
             tail_start = max(head_end, n - cfg.retain_recent)
-            middle = new_history[head_end:tail_start]
+            # FASE 1 (reset-ventana 12-dic): la cola que sobrevive al reset es
+            # reset_recent mensajes con frontera limpia. El reset SOLO encoge:
+            # si reset_recent >= retain_recent (o la historia es corta), el
+            # camino viejo queda intacto (max contra tail_start). El resumen
+            # cubre TODO el rango que saldrá de la ventana si tiene éxito —
+            # la persistencia T2 exige que el texto del marker cubra cada seq
+            # descartado (load_session reconstruye con ese único texto).
+            if cfg.reset_recent > 0:
+                reset_start, _ = _tail_with_clean_boundary(new_history, cfg.reset_recent)
+                reset_start = max(reset_start, tail_start)
+            else:
+                reset_start = tail_start
+            middle = new_history[head_end:reset_start]
             if len(middle) >= cfg.min_summary_target:
                 transcript = render_for_summary(middle)
                 summary, usage = await self.summarizer.summarize(transcript)
@@ -488,6 +592,7 @@ class Compactor:
                     # inline sigue llevando el texto completo).
                     handoff_path = self._save_handoff(summary)
                     marker_msg = _summary_message(summary, handoff_path)
+                    keep_from = reset_start  # FASE 1: el reset aplica SOLO en éxito
                 else:
                     # Honest degradation: window drop with a loud marker — but
                     # FIRST dump the doomed range to disk (10-dic incident:
@@ -496,13 +601,17 @@ class Compactor:
                     # have already cleared old tool results, and the emergency
                     # dump wants maximum fidelity (indices are valid in both —
                     # microcompact preserves positions). Fail-soft: if the
-                    # dump itself fails, we still drop honestly.
+                    # dump itself fails, we still drop honestly. El camino de
+                    # emergencia NO cambia con el reset: descarta el rango
+                    # viejo [head_end, tail_start), nunca el del reset.
                     dump_path = self._emergency_dump(history[head_end:tail_start])
+                    dropped = tail_start - head_end
                     if dump_path is not None:
-                        marker_msg = _window_drop_message_with_dump(len(middle), dump_path)
+                        marker_msg = _window_drop_message_with_dump(dropped, dump_path)
                     else:
-                        marker_msg = _window_drop_message(len(middle))
+                        marker_msg = _window_drop_message(dropped)
                     report = replace(report, summary_failed=True)
+                    keep_from = tail_start
                 # F1: los hechos cerrados viajan literales en CADA marker —
                 # la compactación no puede evaporar lo que el fundador ya pagó
                 # (dogfood 10-dic: 'mar turquesa' reabierto 5 veces tras
@@ -512,16 +621,30 @@ class Compactor:
                 new_history = [
                     *new_history[:head_end],
                     marker_msg,
-                    *new_history[tail_start:],
+                    *new_history[keep_from:],
                 ]
-                summarized = len(middle)
+                # FASE 3 (red de seguridad): si TRAS el reset el presupuesto
+                # SIGUE excedido (un resultado monstruoso DENTRO de la cola),
+                # truncar los tool_result de la cola al tope de chars. El loop
+                # nunca debe morir de budget_exceeded por un resultado gigante.
+                if (
+                    cfg.reset_recent > 0
+                    and summary is not None
+                    and budget.breakdown(system, tools, new_history).status == "exceeded"
+                ):
+                    cola_trunc, truncated = _truncate_tail_results(
+                        new_history[head_end + 1 :], cfg.truncate_result_chars
+                    )
+                    new_history = [*new_history[: head_end + 1], *cola_trunc]
+                    report = replace(report, truncated=truncated)
+                summarized = keep_from - head_end
                 # T2: microcompact preserva posiciones (mismo len que history),
-                # así que head_end/tail_start son índices válidos de la history
+                # así que head_end/keep_from son índices válidos de la history
                 # DE ENTRADA — el loop los usa para mapear a seqs de DB.
                 report = replace(
                     report,
                     head_end=head_end,
-                    tail_start=tail_start,
+                    tail_start=keep_from,
                     summary_text=marker_msg.content,
                     dump_path=dump_path,
                     handoff_path=handoff_path,

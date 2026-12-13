@@ -70,6 +70,7 @@ from tlamati.cli import (
     load_config,
     resolve_checkpoint_turns,
     resolve_context_window,
+    resolve_reset_recent,
     resolve_summary_trigger,
 )
 from tlamati.context.budget import Budget
@@ -773,6 +774,7 @@ class TlamatiApp(App[None]):
                 CompactionConfig(
                     summary_at_tokens=resolve_summary_trigger(cfg),
                     checkpoint_turns=resolve_checkpoint_turns(cfg),
+                    reset_recent=resolve_reset_recent(cfg),
                 ),
                 summarizer,
                 # F1: mismos hechos cerrados que el headless — la compactación

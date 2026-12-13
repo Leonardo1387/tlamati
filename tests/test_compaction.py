@@ -14,9 +14,11 @@ import pytest
 from tlamati.context.budget import Budget
 from tlamati.context.compaction import (
     CLEARED_PLACEHOLDER,
+    TRUNCATED_MARKER,
     CompactionConfig,
     Compactor,
     ModelSummarizer,
+    _tail_with_clean_boundary,
     microcompact,
     render_for_summary,
 )
@@ -352,6 +354,189 @@ class TestCompactor:
             h, system="s", tools=(), budget=Budget(100_000), status="warn"
         )
         assert report is None and out == h
+
+
+# ---------------------------------------------------------------------------
+# RESET DE VENTANA (handoff 12-dic, FASES 1-3)
+# ---------------------------------------------------------------------------
+
+
+class TestWindowReset:
+    """FASE 1: tras un resumen EXITOSO la ventana = ancla + marker + últimos
+    reset_recent mensajes (frontera limpia). Evidencia: sesión muerta
+    20261212-105039 (102000→102000, budget_exceeded) — la cola intocable de
+    retain_recent=50 llenaba la ventana porque el medio ya estaba destilado."""
+
+    async def test_reset_window_is_anchor_marker_tail(self) -> None:
+        h = _history(20)  # 41 mensajes
+        cfg = CompactionConfig(
+            retain_first=2,
+            retain_recent=10,
+            reset_recent=4,
+            min_summary_target=2,
+            summary_at_tokens=1,  # dispara por TOKENS (trigger absoluto), como s23
+        )
+        comp = Compactor(cfg, FakeSummarizer("RESUMEN-R"))
+        out, report = await comp.compact(
+            h, system="s", tools=(), budget=Budget(10_000_000), status="ok"
+        )
+        assert report is not None and report.summarized > 0
+        # ventana final = ancla(2) + marker(1) + cola (≤ reset_recent + grupo)
+        assert out[2].content.startswith("[CONTEXTO COMPACTADO")
+        cola = out[3:]
+        assert 0 < len(cola) <= cfg.reset_recent + 1
+        assert len(out) == 2 + 1 + len(cola)
+        # ancla byte-stable (regla de oro)
+        assert [m.as_dict() for m in out[:2]] == [m.as_dict() for m in h[:2]]
+        # sin tool results huérfanos: cada resultado tiene su assistant padre
+        ids = {tc.id for m in out for tc in m.tool_calls}
+        for m in cola:
+            if m.role == "tool" and m.tool_result is not None:
+                assert m.tool_result.tool_call_id in ids
+        # el total baja de golpe (102000→~nada en la sesión real)
+        assert report.tokens_after < report.tokens_before
+        # tail_start sigue siendo índice válido sobre la history DE ENTRADA (T2)
+        assert report.tail_start == len(h) - len(cola)
+        assert report.summarized == report.tail_start - cfg.retain_first
+
+
+class TestTailCleanBoundary:
+    """FASE 1 helper: el corte nunca deja un tool result sin su assistant
+    padre (los providers rechazan resultados huérfanos)."""
+
+    def test_cut_on_tool_result_backs_up_to_parent(self) -> None:
+        h = [
+            Message(role="user", content="p"),
+            _assistant_call("c1", "read_file", {}),
+            _tool_msg("c1", "r1"),
+            _assistant_call("c2", "read_file", {}),
+            _tool_msg("c2", "r2"),
+        ]
+        start, cola = _tail_with_clean_boundary(h, 1)  # corte en tool c2
+        assert start == 3  # retrocede hasta el assistant padre
+        assert cola == h[3:]
+        assert cola[0].role == "assistant" and cola[0].tool_calls
+
+    def test_cut_backs_through_whole_multi_call_group(self) -> None:
+        a = Message(
+            role="assistant",
+            content="",
+            tool_calls=(
+                ToolCall(id="c1", name="read_file", arguments={}, raw_arguments="{}"),
+                ToolCall(id="c2", name="read_file", arguments={}, raw_arguments="{}"),
+            ),
+        )
+        h = [
+            Message(role="user", content="p"),
+            a,
+            _tool_msg("c1", "r1"),
+            _tool_msg("c2", "r2"),
+            Message(role="user", content="q"),
+        ]
+        start, cola = _tail_with_clean_boundary(h, 2)  # corte en tool c2
+        assert start == 1  # atraviesa c2 y c1 hasta el assistant del grupo
+        assert cola == h[1:]
+
+    def test_edges(self) -> None:
+        h = [Message(role="user", content="p")]
+        assert _tail_with_clean_boundary(h, 0) == (1, [])
+        assert _tail_with_clean_boundary([], 3) == (0, [])
+        start, cola = _tail_with_clean_boundary(h, 5)  # n > len → todo
+        assert start == 0 and cola == h
+
+
+class TestMcpEviction:
+    """FASE 2: los resultados MCP son re-fetchables por definición — cualquier
+    mcp_* entra al predicado de microcompactación sin whitelist. Los built-ins
+    siguen gobernados por ella."""
+
+    def test_mcp_evicted_non_whitelist_builtin_kept(self) -> None:
+        h = [
+            Message(role="user", content="p"),
+            _assistant_call("c1", "mcp_unreal_call_tool", {}),
+            _tool_msg("c1", f"1|{BIG}"),  # MCP → evictable
+            _assistant_call("c2", "mcp_foo_call_tool", {}),
+            _tool_msg("c2", f"2|{BIG}"),  # cualquier otro servidor MCP
+            _assistant_call("c3", "herramienta_secreta", {}),
+            _tool_msg("c3", f"3|{BIG}"),  # built-in fuera de whitelist → nunca
+            _assistant_call("c4", "read_file", {}),
+            _tool_msg("c4", f"4|{BIG}"),  # built-in whitelisted → sí
+        ]
+        out, cleared = microcompact(
+            h, CompactionConfig(retain_first=0, retain_recent=0, min_chars_to_clear=100)
+        )
+        assert cleared == 3
+        assert out[2].tool_result is not None
+        assert out[2].tool_result.content == CLEARED_PLACEHOLDER
+        assert out[4].tool_result is not None
+        assert out[4].tool_result.content == CLEARED_PLACEHOLDER
+        assert out[8].tool_result is not None
+        assert out[8].tool_result.content == CLEARED_PLACEHOLDER
+        assert out[6].tool_result is not None
+        assert out[6].tool_result.content == f"3|{BIG}"  # intacto
+
+
+class TestSafetyNet:
+    """FASE 3: si tras el reset el presupuesto SIGUE excedido (un resultado
+    monstruoso dentro de la cola), se trunca con marker literal. El loop nunca
+    debe morir de budget_exceeded por un resultado gigante."""
+
+    async def test_giant_result_in_tail_truncated(self) -> None:
+        giant_content = "x" * 100_000
+        h = _history(6)  # 13 mensajes
+        h[-1] = _tool_msg("c5", giant_content)  # gigante DENTRO de la cola
+        cfg = CompactionConfig(
+            retain_first=2, retain_recent=4, reset_recent=4, min_summary_target=2
+        )
+        comp = Compactor(cfg, FakeSummarizer("RESUMEN-SN"))
+        budget = Budget(3_000)  # el gigante la excede incluso tras el reset
+        out, report = await comp.compact(h, system="s", tools=(), budget=budget, status="exceeded")
+        assert report is not None and report.truncated == 1
+        giant = next(
+            m
+            for m in out
+            if m.role == "tool" and m.tool_result is not None and m.tool_result.tool_call_id == "c5"
+        )
+        assert giant.tool_result is not None
+        assert giant.tool_result.content.endswith(TRUNCATED_MARKER)
+        assert len(giant.tool_result.content) <= cfg.truncate_result_chars + 1 + len(
+            TRUNCATED_MARKER
+        )
+        # tras la red el presupuesto ya NO está excedido
+        assert budget.breakdown("s", (), out).status != "exceeded"
+        assert report.tokens_after < report.tokens_before
+
+
+class TestResetRegression:
+    """El camino viejo sigue intacto cuando el reset no encoge nada."""
+
+    async def test_reset_disabled_keeps_old_path(self) -> None:
+        h = _history(10)  # 21 mensajes
+        cfg = CompactionConfig(
+            retain_first=2, retain_recent=3, reset_recent=0, min_summary_target=2
+        )
+        comp = Compactor(cfg, FakeSummarizer("RESUMEN-OLD"))
+        out, report = await comp.compact(
+            h, system="s", tools=(), budget=Budget(10_000_000), status="exceeded"
+        )
+        assert report is not None
+        assert [m.as_dict() for m in out[-3:]] == [m.as_dict() for m in h[-3:]]
+        assert report.summarized == len(h) - 2 - 3
+        assert report.tail_start == len(h) - 3
+        assert report.truncated == 0
+
+    async def test_reset_larger_than_retain_is_noop(self) -> None:
+        h = _history(10)
+        cfg = CompactionConfig(
+            retain_first=2, retain_recent=3, reset_recent=100, min_summary_target=2
+        )
+        comp = Compactor(cfg, FakeSummarizer("RESUMEN-OLD"))
+        out, report = await comp.compact(
+            h, system="s", tools=(), budget=Budget(10_000_000), status="exceeded"
+        )
+        assert report is not None
+        assert report.tail_start == len(h) - 3  # gana la cola vieja (max)
+        assert [m.as_dict() for m in out[-3:]] == [m.as_dict() for m in h[-3:]]
 
 
 def test_render_for_summary_includes_names_and_paths() -> None:

@@ -32,6 +32,7 @@
 - [HANDOFF — ICM PASO 3 (sesión nueva)](HANDOFF_ICM_PASO2_3.md)
 - [HANDOFF — MOAT COMPLETO H1-H9 (PAQUETE AUTORIZADO, techo $86)](HANDOFF_MOAT_H6-H9.md)
 - [HANDOFF — NIVELES DE INTEGRACIÓN + PUBLICACIÓN v0.1](HANDOFF_NIVELES_PUBLICACION.md)
+- [HANDOFF — RESET DE VENTANA (compactación a cero con handoff) — FASES 1-3 · 12-dic-2026](HANDOFF_RESET_VENTANA.md)
 - [HANDOFF sesión 24→25: estado FASE A de F1 COMPLETA + auditoría de publicación a medias](HANDOFF_SESION_25_F1_Y_AUDITORIA.md)
 - [HANDOFF: Refactor de Arquitectura de Skills — 11-dic-2026](HANDOFF_SKILL_ARCH_REFACTOR.md)
 - [HANDOFF SPIKE + DOGFOOD — para sesión con CERO contexto](HANDOFF_SPIKE_DOGFOOD.md)
