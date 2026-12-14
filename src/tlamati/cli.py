@@ -249,6 +249,17 @@ def resolve_context_window(cfg: dict[str, Any], flag_value: int | None = None) -
         return DEFAULT_MAX_CONTEXT
 
 
+def resolve_compaction_enabled(cfg: dict[str, Any]) -> bool:
+    """KILL-SWITCH (13-dic): config compaction.enabled — default FALSE.
+
+    La compactación está rota en producción (el agente pierde el hilo tras
+    compactar y arranca una tarea distinta); el fundador la cortó por
+    completo y acepta que la sesión muera en budget_exceeded. Reactivar:
+    compaction.enabled: true en config.yaml (la investigación va aparte)."""
+    raw = (cfg.get("compaction") or {}).get("enabled", False)
+    return bool(raw)
+
+
 def resolve_summary_trigger(cfg: dict[str, Any]) -> int:
     """s23: disparador absoluto de resumen en tokens — config
     compaction.summary_at_tokens (default 120_000; 0 = solo por ratios)."""
@@ -1140,6 +1151,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
         )
         compactor = Compactor(
             CompactionConfig(
+                enabled=resolve_compaction_enabled(cfg),
                 summary_at_tokens=resolve_summary_trigger(cfg),
                 checkpoint_turns=resolve_checkpoint_turns(cfg),
                 reset_recent=resolve_reset_recent(cfg),

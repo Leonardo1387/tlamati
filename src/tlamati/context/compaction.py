@@ -116,6 +116,13 @@ SUMMARY_SYSTEM = (
 class CompactionConfig:
     """Knobs for both M2 and summary compaction."""
 
+    # KILL-SWITCH (13-dic, decisión fundador): la compactación está ROTA en
+    # producción — tras compactar el agente pierde el hilo y arranca una tarea
+    # distinta a la que hacía. Default True mantiene la suite existente intacta;
+    # headless y TUI cablean enabled=False desde config (resolver
+    # cli.resolve_compaction_enabled). Reactivar: compaction.enabled: true en
+    # ~/.config/tlamati/config.yaml (la investigación del bug va en otra sesión).
+    enabled: bool = True
     retain_first: int = 2  # head anchor: first user prompt + first assistant reply
     retain_recent: int = 50  # untouchable tail (codex retain_across_windows)
     min_summary_target: int = 4  # don't summarize fewer middle messages than this
@@ -545,6 +552,12 @@ class Compactor:
         force_summary: bool = False,
     ) -> tuple[list[Message], CompactionReport | None]:
         cfg = self.config
+        # KILL-SWITCH (13-dic): compactación desactivada → no-op total. Ni M2
+        # ni resumen ni reset: la historia pasa intacta y el loop, al ver el
+        # presupuesto excedido, para con stop_reason="budget_exceeded" (el
+        # fundador acepta el corte seco antes que perder el hilo).
+        if not cfg.enabled:
+            return list(history), None
         tokens_before = budget.breakdown(system, tools, history).total
 
         # Layer M2: free eviction of old re-fetchable tool outputs.

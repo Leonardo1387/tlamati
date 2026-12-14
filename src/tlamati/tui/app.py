@@ -69,6 +69,7 @@ from tlamati.cli import (
     _resolve_api_key,
     load_config,
     resolve_checkpoint_turns,
+    resolve_compaction_enabled,
     resolve_context_window,
     resolve_reset_recent,
     resolve_summary_trigger,
@@ -772,6 +773,7 @@ class TlamatiApp(App[None]):
             )
             self.compactor = Compactor(
                 CompactionConfig(
+                    enabled=resolve_compaction_enabled(cfg),
                     summary_at_tokens=resolve_summary_trigger(cfg),
                     checkpoint_turns=resolve_checkpoint_turns(cfg),
                     reset_recent=resolve_reset_recent(cfg),

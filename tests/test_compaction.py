@@ -659,3 +659,45 @@ class TestLoopCompaction:
             max_turns=20,
         )
         assert result.stop_reason == "budget_exceeded"
+
+
+# ---------------------------------------------------------------------------
+# KILL-SWITCH (13-dic): compaction.enabled = False → no-op total
+# ---------------------------------------------------------------------------
+
+
+class TestKillSwitch:
+    """Decisión fundador: la compactación está rota (pierde el hilo y arranca
+    una tarea distinta). enabled=False corta TODO el mecanismo de raíz — ni
+    M2, ni resumen, ni reset; la historia pasa intacta y el loop muere en
+    budget_exceeded si el contexto se llena."""
+
+    async def test_disabled_is_total_noop(self) -> None:
+        h = _history(6)
+        fake = FakeSummarizer("RESUMEN-X")
+        comp = Compactor(CFG, fake)
+        comp.config = CompactionConfig(
+            retain_first=2,
+            retain_recent=2,
+            min_summary_target=2,
+            min_chars_to_clear=100,
+            enabled=False,
+        )
+        out, report = await comp.compact(
+            h, system="s", tools=(), budget=Budget(100_000), status="exceeded"
+        )
+        assert report is None
+        assert out == h  # historia byte-intacta
+        assert fake.calls == []  # ni un intento de resumen
+        assert all(
+            m.tool_result is None or CLEARED_PLACEHOLDER not in m.tool_result.content for m in out
+        ), "ni M2 corre con el kill-switch activo"
+
+    async def test_resolver_default_is_off(self) -> None:
+        """Default de producción = DESACTIVADA; reactivar exige config explícita."""
+        from tlamati.cli import resolve_compaction_enabled
+
+        assert resolve_compaction_enabled({}) is False
+        assert resolve_compaction_enabled({"compaction": {"enabled": True}}) is True
+        assert resolve_compaction_enabled({"compaction": {"enabled": False}}) is False
+        assert resolve_compaction_enabled({"compaction": {}}) is False
