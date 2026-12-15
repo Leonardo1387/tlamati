@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.test_turn_limit_t3 import NeverEndProvider
 
+from tests.test_turn_limit_t3 import NeverEndProvider
 from tlamati.context.budget import Budget
 from tlamati.core.loop import (
     HANDOFF_GRACE_TURNS,
@@ -113,9 +113,7 @@ class TestHandoffWall:
         # caching sacred: el request entra al FINAL del turno — el mensaje
         # anterior es tool-result o assistant, y hay al menos uno de ambos.
         hist = result.history
-        idx = max(
-            i for i, m in enumerate(hist) if m.content == HANDOFF_REQUEST_TEXT
-        )
+        idx = max(i for i, m in enumerate(hist) if m.content == HANDOFF_REQUEST_TEXT)
         assert idx > 1 and hist[idx - 1].role in ("tool", "assistant")
         # el margen se refleja en el tope efectivo del muro
         assert result.turns == 6  # 5 del muro + 1 turno tras la inyección
