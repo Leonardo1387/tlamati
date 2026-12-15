@@ -838,8 +838,13 @@ class Compactor:
                     # MODO ANCLA: texto literal del archivo; None si falta →
                     # descarte honesto con dump (nunca el resumidor inventa).
                     summary, usage = anchor_text, Usage()
-                else:
+                elif self.summarizer is not None:
                     summary, usage = await self.summarizer.summarize(transcript)
+                else:
+                    # AUDITORÍA 14-dic: should_summarize podía ser True con
+                    # summarizer=None y sin ancla (mypy union-attr preexistente
+                    # = crash latente). Degradación honesta: descarte con dump.
+                    summary, usage = None, Usage()
                 report = replace(report, usage=report.usage + usage)
                 dump_path: str | None = None
                 handoff_path: str | None = None

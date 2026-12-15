@@ -36,7 +36,12 @@ def home_dir(tmp_path: Path) -> Path:
 
 class TestReminderUnit:
     def test_sin_repo_silencio(self, home_dir: Path, tmp_path: Path) -> None:
-        """Un path fuera de todo repo no genera recordatorio (advisory)."""
+        """Un path fuera de todo repo no genera recordatorio (advisory).
+
+        AUDITORÍA 14-dic: fallaba DENTRO del repo porque el basetemp default
+        de pytest vive bajo el repo (pytest-of-*/) y el ancestor walk veía
+        el .git de arriba. Fix de raíz: addopts --basetemp=/tmp/... en
+        pyproject.toml (tmp_path fuera de todo repo, como el test asume)."""
         li = LateInstructions(home_dir)
         assert li.reminder("write_file", {"path": str(tmp_path / "libre.txt")}) is None
 
