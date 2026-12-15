@@ -113,14 +113,41 @@ CONFIG_PATHS = (
 DEFAULT_AUDIT_DB = Path.home() / ".local" / "share" / "tlamati" / "audit.db"
 
 
+def _deep_merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
+    """Merge recursivo: las hojas de ``over`` (config del cwd) GANAN, pero las
+    secciones que ``over`` no declara se heredan de ``base`` (config del home).
+
+    BUG MEDIDO 14-dic (fundador: "el fix funciona 1-2 sesiones y se desactiva
+    solo"): load_config devolvía SOLO el primer archivo existente. Un
+    ``tlamati.yaml`` de proyecto (ej. puente-apps-creativas, que solo trae
+    provider+mcp) ECLIPSABA el config del home y con él TODA la sección
+    compaction: enabled volvía al default False sin que nadie tocara nada.
+    Con merge, el proyecto puede sobreescribir lo suyo sin apagar el resto."""
+    out = dict(base)
+    for k, v in over.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
 def load_config() -> dict[str, Any]:
-    for p in CONFIG_PATHS:
-        if p.is_file():
+    merged: dict[str, Any] = {}
+    # Precedencia: el PRIMER archivo de CONFIG_PATHS gana (cwd > home) → se
+    # aplica al revés (de menor a mayor prioridad) para que el último write
+    # sea el de mayor jerarquía.
+    for p in reversed(CONFIG_PATHS):
+        if not p.is_file():
+            continue
+        try:
             with open(p) as f:
                 data = yaml.safe_load(f) or {}
-            if isinstance(data, dict):
-                return data
-    return {}
+        except (OSError, yaml.YAMLError):
+            continue
+        if isinstance(data, dict):
+            merged = _deep_merge(merged, data)
+    return merged
 
 
 def resolve_mcp_servers(
@@ -258,6 +285,23 @@ def resolve_compaction_enabled(cfg: dict[str, Any]) -> bool:
     compaction.enabled: true en config.yaml (la investigación va aparte)."""
     raw = (cfg.get("compaction") or {}).get("enabled", False)
     return bool(raw)
+
+
+def resolve_anchor_file(cfg: dict[str, Any]) -> str:
+    """MODO ANCLA (fundador 14-dic): ruta del handoff LITERAL que el agente
+    escribe sobre la sesión viva (ej. handoffs/ESTADO-VIVO-F2.md). Cuando hay
+    ancla, la compactación NO llama al modelo de resumen: el marcador es el
+    texto tal cual del archivo (cero paráfrasis, cero números inventados).
+    config compaction.anchor_file; vacío/ausente = camino viejo (resumidor)."""
+    return str((cfg.get("compaction") or {}).get("anchor_file") or "").strip()
+
+
+def resolve_anchor_only(cfg: dict[str, Any]) -> bool:
+    """MODO ANCLA ESTRICTO (fundador 14-dic): la compactación usa SOLO el
+    handoff literal escrito por el agente. Si el ancla falta, se descarta el
+    rango con dump en disco (recuperable) en vez de pedirle el resumen al
+    modelo barato, que inventaba números. config compaction.anchor_only."""
+    return bool((cfg.get("compaction") or {}).get("anchor_only", False))
 
 
 def resolve_summary_trigger(cfg: dict[str, Any]) -> int:
@@ -1155,6 +1199,8 @@ async def _run_headless(args: argparse.Namespace) -> int:
                 summary_at_tokens=resolve_summary_trigger(cfg),
                 checkpoint_turns=resolve_checkpoint_turns(cfg),
                 reset_recent=resolve_reset_recent(cfg),
+                anchor_file=resolve_anchor_file(cfg),
+                anchor_only=resolve_anchor_only(cfg),
             ),
             summarizer,
             # F1: los hechos cerrados de STICKY.md viajan literales en cada

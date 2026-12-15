@@ -145,6 +145,17 @@ class CompactionConfig:
     # ventana (sesión 20261212-105039: 102000→102000, budget_exceeded).
     # 0 = reset desactivado (comportamiento viejo: cola = retain_recent).
     reset_recent: int = 5
+    # MODO ANCLA (fundador 14-dic): el marcador de compactación es el handoff
+    # LITERAL que el agente escribió en disco (ESTADO-VIVO-*.md). Sin modelo
+    # de resumen: cero parafraseo, cero números inventados. Cuando está
+    # configurado, es la ÚNICA fuente del marcador; si el archivo falta se
+    # degrada al descarte honesto (nunca al resumidor).
+    anchor_file: str = ""
+    # MODO ANCLA ESTRICTO: si hay ancla configurada pero el archivo falta, se
+    # degrada al descarte HONESTO con dump en disco. Nunca al resumidor barato
+    # (que inventa números: dijo 23 muebles donde había 12). Con False y sin
+    # ancla se mantiene el camino viejo (resumidor) — compatibilidad de tests.
+    anchor_only: bool = False
     # FASE 3: red de seguridad — si tras el reset el presupuesto SIGUE
     # excedido (un resultado monstruoso dentro de la cola), el contenido de
     # los tool_result de la cola se trunca a este tope de chars.
@@ -346,6 +357,67 @@ def _summary_message(summary: str, handoff_path: str | None = None) -> Message:
     if handoff_path:
         content += f"\n\nEl handoff completo también está en: {handoff_path}"
     return Message(role="user", content=content)
+
+
+def _anchor_message(anchor_text: str, anchor_path: str) -> Message:
+    """MODO ANCLA (fundador 14-dic): el marcador es el handoff LITERAL que el
+    agente escribió en disco. Cero modelo, cero paráfrasis, cero números
+    inventados (el resumidor barato los inventaba: 23 muebles donde había 12)."""
+    return Message(
+        role="user",
+        content=(
+            "[CONTEXTO COMPACTADO — ANCLA LITERAL, no resumida]\n"
+            f"Fuente: {anchor_path}\n\n" + anchor_text
+        ),
+    )
+
+
+def _anchor_source(path: str) -> Path:
+    """Ruta REAL del ancla que se leyó (para que el marker diga la verdad)."""
+    for cand in _anchor_candidates(path):
+        try:
+            if cand.read_text(encoding="utf-8").strip():
+                return cand
+        except OSError:
+            continue
+    return Path(path).expanduser() if path else Path.cwd() / ".tlamati" / "ANCLA.md"
+
+
+def _anchor_candidates(path: str) -> list[Path]:
+    """Candidatos de ancla en orden: la ruta configurada (absoluta o relativa al
+    cwd), y la convención por proyecto ``<cwd>/.tlamati/ANCLA.md``. El primer
+    archivo existente con texto gana."""
+    out: list[Path] = []
+    if path:
+        p = Path(path).expanduser()
+        out.append(p if p.is_absolute() else Path.cwd() / p)
+    out.append(Path.cwd() / ".tlamati" / "ANCLA.md")
+    # convención del fundador: <proyecto>/handoffs/ESTADO-VIVO-<fase>.md (el
+    # agente lo SOBRESCRIBE cada sesión). El más reciente por mtime gana.
+    try:
+        vivos = sorted(
+            Path.cwd().glob("handoffs/ESTADO-VIVO*.md"),
+            key=lambda q: q.stat().st_mtime,
+            reverse=True,
+        )
+    except OSError:
+        vivos = []
+    out.extend(vivos)
+    return out
+
+
+def _read_anchor(path: str) -> str | None:
+    """Lee el ancla (handoff literal escrito por el agente). None si ningún
+    candidato existe o está vacío — el llamador degrada al descarte honesto,
+    NUNCA al resumidor (que inventa números)."""
+    for cand in _anchor_candidates(path):
+        try:
+            text = cand.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            return text
+    return None
 
 
 def _tail_with_clean_boundary(history: Sequence[Message], n: int) -> tuple[int, list[Message]]:
@@ -575,7 +647,14 @@ class Compactor:
             or force_summary
             or (cfg.summary_at_tokens > 0 and tokens_before >= cfg.summary_at_tokens)
         )
-        if should_summarize and self.summarizer is not None:
+        # MODO ANCLA: activo si hay ruta configurada (aunque falte el archivo →
+        # descarte honesto) o si existe el ancla por convención del proyecto
+        # (<cwd>/.tlamati/ANCLA.md). Sin ancla, camino viejo (resumidor).
+        anchor_text = _read_anchor(cfg.anchor_file)
+        anchor_configured = bool(cfg.anchor_file) or anchor_text is not None
+        if should_summarize and (
+            self.summarizer is not None or anchor_configured or cfg.anchor_only
+        ):
             n = len(new_history)
             head_end = min(cfg.retain_first, n)
             tail_start = max(head_end, n - cfg.retain_recent)
@@ -594,7 +673,12 @@ class Compactor:
             middle = new_history[head_end:reset_start]
             if len(middle) >= cfg.min_summary_target:
                 transcript = render_for_summary(middle)
-                summary, usage = await self.summarizer.summarize(transcript)
+                if anchor_configured or cfg.anchor_only:
+                    # MODO ANCLA: texto literal del archivo; None si falta →
+                    # descarte honesto con dump (nunca el resumidor inventa).
+                    summary, usage = anchor_text, Usage()
+                else:
+                    summary, usage = await self.summarizer.summarize(transcript)
                 report = replace(report, usage=report.usage + usage)
                 dump_path: str | None = None
                 handoff_path: str | None = None
@@ -604,7 +688,11 @@ class Compactor:
                     # resumen tiene éxito (fail-soft: sin disco el marker
                     # inline sigue llevando el texto completo).
                     handoff_path = self._save_handoff(summary)
-                    marker_msg = _summary_message(summary, handoff_path)
+                    marker_msg = (
+                        _anchor_message(summary, str(_anchor_source(cfg.anchor_file)))
+                        if anchor_configured
+                        else _summary_message(summary, handoff_path)
+                    )
                     keep_from = reset_start  # FASE 1: el reset aplica SOLO en éxito
                 else:
                     # Honest degradation: window drop with a loud marker — but

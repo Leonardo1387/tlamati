@@ -701,3 +701,108 @@ class TestKillSwitch:
         assert resolve_compaction_enabled({"compaction": {"enabled": True}}) is True
         assert resolve_compaction_enabled({"compaction": {"enabled": False}}) is False
         assert resolve_compaction_enabled({"compaction": {}}) is False
+
+
+class TestAnchorMode:
+    """MODO ANCLA (fundador 14-dic): el marcador de compactación es el handoff
+    LITERAL que el agente escribió sobre la sesión viva (ESTADO-VIVO-*.md).
+    Sin modelo: cero paráfrasis y cero números inventados (el resumidor barato
+    dijo '23 muebles' donde había 12)."""
+
+    async def test_marker_es_texto_literal_del_ancla(self, tmp_path: Path) -> None:
+        anchor = tmp_path / "ESTADO-VIVO.md"
+        anchor.write_text("# ANCLA\nDATO DURO: 12 muebles, 28 bbox.\n", encoding="utf-8")
+        h = _history(6)
+        fake = FakeSummarizer("RESUMEN-QUE-NO-DEBE-USARSE")
+        comp = Compactor(CFG, fake)
+        comp.config = CompactionConfig(
+            retain_first=2,
+            retain_recent=2,
+            min_summary_target=2,
+            min_chars_to_clear=100,
+            enabled=True,
+            anchor_file=str(anchor),
+        )
+        out, report = await comp.compact(
+            h, system="s", tools=(), budget=Budget(100_000), status="exceeded"
+        )
+        assert report is not None
+        assert report.summary_failed is False
+        assert fake.calls == [], "con ancla NO se llama al modelo de resumen"
+        markers = [m for m in out if "ANCLA LITERAL" in m.content]
+        assert len(markers) == 1
+        assert anchor.read_text(encoding="utf-8").strip() in markers[0].content
+        assert "RESUMEN-QUE-NO-DEBE-USARSE" not in markers[0].content
+
+    async def test_ancla_ausente_degrada_a_descarte_honesto(self, tmp_path: Path) -> None:
+        """Ancla configurada pero archivo inexistente → descarte con dump,
+        NUNCA al resumidor (que inventa números)."""
+        h = _history(6)
+        fake = FakeSummarizer("RESUMEN-INVENTADO")
+        comp = Compactor(CFG, fake, dump_dir=tmp_path)
+        comp.config = CompactionConfig(
+            retain_first=2,
+            retain_recent=2,
+            min_summary_target=2,
+            min_chars_to_clear=100,
+            enabled=True,
+            anchor_file=str(tmp_path / "no-existe.md"),
+        )
+        out, report = await comp.compact(
+            h, system="s", tools=(), budget=Budget(100_000), status="exceeded"
+        )
+        assert report is not None and report.summary_failed is True
+        assert fake.calls == []
+        assert any("COMPACTACIÓN DE EMERGENCIA" in m.content for m in out)
+
+    def test_ancla_por_proyecto_convencion(self, tmp_path: Path, monkeypatch) -> None:
+        """Sin ruta configurada, el ancla es <cwd>/.tlamati/ANCLA.md."""
+        from tlamati.context.compaction import _read_anchor
+
+        monkeypatch.chdir(tmp_path)
+        assert _read_anchor("") is None
+        (tmp_path / ".tlamati").mkdir()
+        (tmp_path / ".tlamati" / "ANCLA.md").write_text("HECHOS: 12\n", encoding="utf-8")
+        assert _read_anchor("") == "HECHOS: 12"
+
+    def test_resolver_anchor_file(self) -> None:
+        from tlamati.cli import resolve_anchor_file
+
+        assert resolve_anchor_file({}) == ""
+        assert resolve_anchor_file({"compaction": {"anchor_file": " /x/y.md "}}) == "/x/y.md"
+
+
+class TestLoadConfigMerge:
+    """BUG MEDIDO 14-dic ("el fix funciona 1-2 sesiones y se desactiva solo"):
+    load_config devolvía SOLO el primer archivo existente, así que un
+    tlamati.yaml de proyecto (provider+mcp, sin sección compaction) ECLIPSABA
+    el config del home y compaction.enabled volvía al default False solo."""
+
+    def test_cwd_hereda_secciones_del_home(self, tmp_path: Path, monkeypatch) -> None:
+        from tlamati import cli
+
+        home_cfg = tmp_path / "home.yaml"
+        home_cfg.write_text(
+            "compaction:\n  enabled: true\n  anchor_file: /ancla.md\nprovider:\n  model: home/m\n",
+            encoding="utf-8",
+        )
+        cwd_cfg = tmp_path / "tlamati.yaml"
+        cwd_cfg.write_text("provider:\n  model: cwd/m\n", encoding="utf-8")
+        monkeypatch.setattr(cli, "CONFIG_PATHS", (cwd_cfg, home_cfg))
+        cfg = cli.load_config()
+        assert cfg["provider"]["model"] == "cwd/m", "el cwd GANA en lo que declara"
+        assert cfg["compaction"]["enabled"] is True, "sección ausente en el cwd → se hereda"
+        assert cfg["compaction"]["anchor_file"] == "/ancla.md"
+
+    def test_merge_es_recursivo_no_reemplaza_bloques(self, tmp_path: Path, monkeypatch) -> None:
+        from tlamati import cli
+
+        home_cfg = tmp_path / "home.yaml"
+        home_cfg.write_text(
+            "provider:\n  model: home/m\n  max_output_tokens: 32768\n", encoding="utf-8"
+        )
+        cwd_cfg = tmp_path / "tlamati.yaml"
+        cwd_cfg.write_text("provider:\n  model: cwd/m\n", encoding="utf-8")
+        monkeypatch.setattr(cli, "CONFIG_PATHS", (cwd_cfg, home_cfg))
+        cfg = cli.load_config()
+        assert cfg["provider"] == {"model": "cwd/m", "max_output_tokens": 32768}

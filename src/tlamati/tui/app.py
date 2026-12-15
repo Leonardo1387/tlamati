@@ -68,6 +68,8 @@ from tlamati.cli import (
     DEFAULT_SYSTEM,
     _resolve_api_key,
     load_config,
+    resolve_anchor_file,
+    resolve_anchor_only,
     resolve_checkpoint_turns,
     resolve_compaction_enabled,
     resolve_context_window,
@@ -777,6 +779,8 @@ class TlamatiApp(App[None]):
                     summary_at_tokens=resolve_summary_trigger(cfg),
                     checkpoint_turns=resolve_checkpoint_turns(cfg),
                     reset_recent=resolve_reset_recent(cfg),
+                    anchor_file=resolve_anchor_file(cfg),
+                    anchor_only=resolve_anchor_only(cfg),
                 ),
                 summarizer,
                 # F1: mismos hechos cerrados que el headless — la compactación
