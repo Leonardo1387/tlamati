@@ -31,10 +31,11 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from pathlib import Path
 from typing import Any, Literal
 
 from tlamati.context.budget import Budget
-from tlamati.context.compaction import Compactor
+from tlamati.context.compaction import Compactor, handoff_reset_instruction
 from tlamati.core.images import ImageBlock
 from tlamati.core.messages import (
     Message,
@@ -75,6 +76,22 @@ class LoopState:
     # s27 (auditoría 30-nov): número de checkpoint de handoff ya ejecutado
     # (turnos // checkpoint_turns). Evita re-resumir dentro del mismo bloque.
     checkpoint_done: int = 0
+    # MODO HANDOFF-RESET (fundador 14-dic): ruta del handoff que el MISMO
+    # modelo debe escribir (None = aviso no pendiente). El reset a cero solo
+    # ocurre cuando ese archivo existe con texto. last_input_tokens = el
+    # input_tokens REAL del provider en el último turno: el trigger usa
+    # max(provider, estimate tiktoken) — s23 midió que el estimate local va
+    # por debajo y el trigger absoluto nunca disparaba ("se desactiva solo").
+    handoff_pending_path: str | None = None
+    last_input_tokens: int = 0
+    handoff_resets_done: int = 0
+    # tokens efectivos en el último aviso: el aviso se repite SOLO si el
+    # contexto creció ≥10% desde entonces (modelo que ignora el aviso no
+    # spamea; contexto que sigue creciendo vuelve a pedir el handoff).
+    handoff_notice_tokens: int = 0
+    # el aviso ya se inyectó y el modelo está escribiendo (o ignoró): el
+    # reset se evalúa en la SIGUIENTE frontera, no en la del mismo aviso.
+    handoff_notice_sent: bool = False
 
 
 @dataclass(frozen=True)
@@ -679,8 +696,99 @@ async def _run_inner(
         # Budget check BEFORE spending (A5 inversion fix).
         breakdown = budget.breakdown(state.system, tool_specs, state.history)
         on_event("budget", {"breakdown": breakdown.human()})
+
+        # MODO HANDOFF-RESET (fundador 14-dic): el flujo pedido — al cruzar
+        # el umbral (ratio de ventana, medido con max(provider real, estimate
+        # local)), se AVISA al mismo modelo; él termina el turno escribiendo
+        # el handoff; en la SIGUIENTE frontera el loop compacta a CERO y la
+        # sesión continúa leyendo ese archivo. Jamás corta mid-turno, jamás
+        # resume un modelo barato, jamás usa un ancla de una fase vieja.
+        ccfg = compactor.config if compactor is not None else None
+        if ccfg is not None and ccfg.enabled and ccfg.handoff_reset:
+            effective_tokens = max(breakdown.total, state.last_input_tokens)
+            window = budget.max_context_tokens
+            threshold = max(1, int(window * ccfg.handoff_at_ratio))
+            hp: Path | None = (
+                Path(state.handoff_pending_path) if state.handoff_pending_path else None
+            )
+            written = False
+            if hp is not None:
+                try:
+                    written = hp.is_file() and hp.stat().st_size > 0
+                except OSError:
+                    written = False
+            need_notice = (
+                effective_tokens >= threshold
+                and not written
+                and (
+                    not state.handoff_notice_sent
+                    or effective_tokens >= state.handoff_notice_tokens * 1.10
+                )
+            )
+            if need_notice:
+                notice = handoff_reset_instruction(ccfg.handoff_dir, effective_tokens, window)
+                _append(state, notice, on_message)
+                # la ruta viaja en el texto; extraerla del marker (fuente única)
+                for line in notice.content.splitlines():
+                    if "HANDOFF-AUTO-" in line and "write_file" in line:
+                        state.handoff_pending_path = line.split("en: ", 1)[1].strip()
+                        break
+                state.handoff_notice_tokens = effective_tokens
+                state.handoff_notice_sent = True
+                on_event(
+                    "handoff_notice",
+                    {
+                        "tokens": effective_tokens,
+                        "threshold": threshold,
+                        "path": state.handoff_pending_path,
+                    },
+                )
+                breakdown = budget.breakdown(state.system, tool_specs, state.history)
+            elif (
+                written
+                and state.handoff_notice_sent
+                and state.handoff_pending_path is not None
+                and compactor is not None
+            ):
+                state.history, hreport = await compactor.compact_to_handoff(
+                    state.history,
+                    system=state.system,
+                    tools=tool_specs,
+                    budget=budget,
+                    handoff_path=state.handoff_pending_path,
+                )
+                if hreport.summarized > 0:
+                    state.handoff_resets_done += 1
+                    state.last_input_tokens = 0
+                    dropped = [q for q in state.history_seqs[: hreport.tail_start] if q is not None]
+                    state.history_seqs = [
+                        None,
+                        *state.history_seqs[hreport.tail_start :],
+                    ]
+                    if on_summary is not None and hreport.summary_text is not None and dropped:
+                        on_summary(dropped[0], dropped[-1], hreport.summary_text)
+                    on_event(
+                        "compaction",
+                        {
+                            "microcompacted": 0,
+                            "summarized": hreport.summarized,
+                            "summary_failed": False,
+                            "tokens_before": hreport.tokens_before,
+                            "tokens_after": hreport.tokens_after,
+                            "dump_path": hreport.dump_path,
+                            "handoff_path": hreport.handoff_path,
+                            "mode": "handoff_reset",
+                        },
+                    )
+                    state.handoff_pending_path = None
+                    state.handoff_notice_tokens = 0
+                    state.handoff_notice_sent = False
+                    breakdown = budget.breakdown(state.system, tool_specs, state.history)
+            # si el modelo aún no escribió el archivo, el aviso sigue
+            # vigente: NO se descarta nada sin handoff en disco.
         absolute_trigger = (
             compactor is not None
+            and not (ccfg is not None and ccfg.handoff_reset)
             and compactor.config.summary_at_tokens > 0
             and breakdown.total >= compactor.config.summary_at_tokens
         )
@@ -691,9 +799,13 @@ async def _run_inner(
         # Resumen periódico + SUMMARY_SYSTEM = handoff incremental en vida.
         ck = compactor.config.checkpoint_turns if compactor is not None else 0
         force_summary = ck > 0 and (state.turns // ck) > state.checkpoint_done
-        if compactor is not None and (
-            breakdown.status != "ok" or absolute_trigger or force_summary
-        ):
+        legacy_ok = breakdown.status != "ok" or absolute_trigger or force_summary
+        if ccfg is not None and ccfg.handoff_reset:
+            # Red de seguridad: en modo handoff-reset el camino viejo SOLO
+            # corre en emergencia dura (exceeded) — el flujo normal es
+            # aviso→handoff→cero, nunca el resumidor/ancla a mitad de sesión.
+            legacy_ok = breakdown.status == "exceeded"
+        if compactor is not None and legacy_ok:
             # A6: compact the SUFFIX only, at a message boundary (golden rule:
             # never mutate the cacheable prefix; never mid-stream).
             # s23: ALSO fires on the absolute trigger (summary_at_tokens) even
@@ -763,6 +875,11 @@ async def _run_inner(
         _append(state, assistant, on_message)
         if end is not None:
             state.usage = state.usage + end.usage
+            if end.usage.input_tokens > 0:
+                # MODO HANDOFF-RESET: el conteo REAL del provider manda sobre
+                # el estimate tiktoken (s23: el estimate iba por debajo y el
+                # trigger nunca disparaba — "la compactación se apaga sola").
+                state.last_input_tokens = end.usage.input_tokens
         on_event("turn_end", {"turn": state.turns, "usage": end.usage if end else Usage()})
 
         if assistant.content:
@@ -777,6 +894,23 @@ async def _run_inner(
             return _result(state, final_text=last_text, stop_reason="max_tokens")
 
         if not assistant.tool_calls:
+            # MODO HANDOFF-RESET: el turno terminó SIN tool calls pero el
+            # handoff YA está en disco → no cerrar la corrida: volver a la
+            # frontera para compactar a cero y continuar leyendo el handoff
+            # (pedido literal del fundador: "en el momento en que se termina
+            # de escribir el handoff, la sesión se compacta a cero").
+            if (
+                ccfg is not None
+                and ccfg.enabled
+                and ccfg.handoff_reset
+                and state.handoff_pending_path is not None
+            ):
+                hp2 = Path(state.handoff_pending_path)
+                try:
+                    if hp2.is_file() and hp2.stat().st_size > 0:
+                        continue
+                except OSError:
+                    pass
             # B4 (steering Hermes): si el usuario escribió a mitad de turno y
             # el modelo ya cerró, el mensaje NO se pierde — entra como user
             # message y el loop sigue un turno más.

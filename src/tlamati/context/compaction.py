@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from tlamati.context.budget import Budget
-from tlamati.core.messages import Message, MessageEnd, TextDelta, Usage
+from tlamati.core.messages import Message, MessageEnd, TextDelta, ToolResult, Usage
 from tlamati.providers.base import Provider, ProviderError, ToolSpec
 
 # Donor constant (qwen MICROCOMPACT_CLEARED_MESSAGE). Model-facing; English on
@@ -160,6 +160,25 @@ class CompactionConfig:
     # excedido (un resultado monstruoso dentro de la cola), el contenido de
     # los tool_result de la cola se trunca a este tope de chars.
     truncate_result_chars: int = 2000
+    # MODO HANDOFF-RESET (fundador 14-dic): al cruzar el umbral, el MISMO
+    # modelo de la sesión escribe el handoff completo en disco (instrucción
+    # inyectada en frontera de turno) y SOLO entonces el loop compacta a
+    # CERO: prefijo sagrado + [lee el handoff y continúa]. Sin resumidor
+    # barato, sin ancla congelada (la causa de "empiezas otra tarea": el
+    # ESTADO-VIVO describía una fase vieja). handoff_reset=false = camino
+    # viejo intacto (compatibilidad de tests).
+    handoff_reset: bool = False
+    # Fracción de la ventana que dispara el aviso. 0.20 = pedido literal del
+    # fundador; el trigger REAL usa max(tokens del provider, estimate local)
+    # para cerrar la brecha tiktoken-vs-provider medida en s23.
+    handoff_at_ratio: float = 0.20
+    # Cola mínima (frontera limpia) que sobrevive al reset: el turno de
+    # escritura del handoff (assistant + tool results) para que el modelo
+    # vea su propia confirmación. El contexto de trabajo vive en el archivo.
+    handoff_keep_recent: int = 4
+    # Directorio donde el agente debe escribir el handoff (absoluto). El
+    # default del wiring es <cwd>/handoffs/; el marker lleva la ruta EXACTA.
+    handoff_dir: str = ""
 
 
 @dataclass(frozen=True)
@@ -420,6 +439,58 @@ def _read_anchor(path: str) -> str | None:
     return None
 
 
+def handoff_reset_instruction(handoff_dir: str, tokens: int, window: int) -> Message:
+    """MODO HANDOFF-RESET: instrucción que el loop inyecta al cruzar el
+    umbral (frontera de mensaje, nunca mid-stream). El MISMO modelo de la
+    sesión escribe el handoff — no un resumidor barato. Tras su turno de
+    escritura, el loop compacta a cero y la sesión continúa leyendo el
+    archivo: cero re-medición, cero hilo perdido."""
+    base = Path(handoff_dir).expanduser() if handoff_dir else Path.cwd() / "handoffs"
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    path = base / f"HANDOFF-AUTO-{ts}.md"
+    pct = f"{100 * tokens / window:.0f}%" if window else "?"
+    return Message(
+        role="user",
+        content=(
+            "[AVISO DE CONTEXTO — HANDOFF OBLIGATORIO ANTES DE SEGUIR]\n"
+            f"El contexto alcanzó {tokens} tokens ({pct} de la ventana de "
+            f"{window}).\n"
+            "ANTES de continuar la tarea, y como ÚNICA acción de este turno:\n"
+            f"1. ESCRIBE con write_file un handoff COMPLETO en: {path}\n"
+            "   Debe permitir continuar EXACTAMENTE aquí a una sesión nueva "
+            "que solo lea ese archivo, sin re-revisar ni re-medir nada. "
+            "Incluye: objetivo general y fase; estado HECHO/VERIFICADO con "
+            "rutas y comandos exactos; datos duros LITERALES (medidas, "
+            "nombres de assets/actores, IDs, valores de config); hipótesis "
+            "refutadas (qué se intentó y falló, y por qué); reglas vigentes "
+            "del usuario dadas en esta sesión; skills activas y por qué; "
+            "pendientes honestos; y la SIGUIENTE ACCIÓN CONCRETA (comando o "
+            "archivo exacto). NUNCA inventes datos: si algo no se midió, "
+            "dilo.\n"
+            "2. Al terminar de escribirlo, responde SOLO con la ruta del "
+            "handoff. NO ejecutes más tools este turno.\n"
+            "Inmediatamente después, el sistema compactará la sesión a CERO "
+            "y te pedirá leer ese handoff para continuar en el mismo punto."
+        ),
+    )
+
+
+def handoff_reset_marker(handoff_path: str, handoff_text: str | None = None) -> Message:
+    """El marcador post-reset: instrucción de leer el handoff + su contenido
+    LITERAL inline (si se pudo leer). El prefijo (system+tools+memoria) NO se
+    toca — caching is sacred."""
+    content = (
+        "[SESIÓN COMPACTADA A CERO — HANDOFF-RESET]\n"
+        f"Tu handoff (escrito por ti mismo antes del reset) está en: {handoff_path}\n"
+        "LEE ese archivo con read_file AHORA y continúa EXACTAMENTE en la "
+        "SIGUIENTE ACCIÓN CONCRETA que describe. No empieces otra tarea, no "
+        "re-midas lo que el handoff ya da por verificado."
+    )
+    if handoff_text:
+        content += "\n\n--- CONTENIDO LITERAL DEL HANDOFF ---\n" + handoff_text
+    return Message(role="user", content=content)
+
+
 def _tail_with_clean_boundary(history: Sequence[Message], n: int) -> tuple[int, list[Message]]:
     """FASE 1 (reset-ventana 12-dic): los últimos ``n`` mensajes con FRONTERA
     LIMPIA. Devuelve (start_index, cola).
@@ -612,6 +683,96 @@ class Compactor:
             return str(path)
         except OSError:
             return None
+
+    async def compact_to_handoff(
+        self,
+        history: Sequence[Message],
+        *,
+        system: str,
+        tools: Sequence[ToolSpec],
+        budget: Budget,
+        handoff_path: str,
+    ) -> tuple[list[Message], CompactionReport]:
+        """MODO HANDOFF-RESET (fundador 14-dic): compactación a CERO tras un
+        handoff escrito por el MISMO modelo de la sesión. La ventana nueva es
+        prefijo sagrado (system+tools, intactos) + marker [lee el handoff] +
+        el turno de escritura del handoff (assistant + sus tool results, para
+        que el modelo vea su propia confirmación). Cero resumidor, cero ancla
+        congelada. El rango descartado se vuelca a disco ANTES de salir de la
+        ventana (el handoff es la verdad operacional; el dump es el seguro).
+
+        Si el archivo no existe o está vacío (el modelo no lo escribió), NO
+        se compacta: se devuelve la history intacta con report None-ish
+        (summarized=0) y el loop reintenta el aviso — jamás se descarta el
+        hilo sin handoff en disco."""
+        cfg = self.config
+        tokens_before = budget.breakdown(system, tools, history).total
+        path = Path(handoff_path).expanduser()
+        try:
+            handoff_text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            handoff_text = ""
+        if not handoff_text:
+            return list(history), CompactionReport(tokens_before=tokens_before)
+
+        # Cola = turno de escritura del handoff: el assistant que lo escribió
+        # + sus tool results (frontera limpia: nunca huérfanos).
+        writer_idx = None
+        for i in range(len(history) - 1, -1, -1):
+            m = history[i]
+            if m.role == "assistant" and any(
+                tc.name in ("write_file", "edit") and handoff_path in (tc.raw_arguments or "")
+                for tc in m.tool_calls
+            ):
+                writer_idx = i
+                break
+        if writer_idx is None:
+            _, tail = _tail_with_clean_boundary(history, max(1, cfg.handoff_keep_recent))
+            keep_from = len(history) - len(tail)
+        else:
+            keep_from = writer_idx
+        dropped_range = history[:keep_from]
+        # Sintetizar el recibo de lectura para que el turno del escritor no
+        # quede con tool_calls huérfanos si su result no está en la cola.
+        tail = list(history[keep_from:])
+        answered = {m.tool_result.tool_call_id for m in tail if m.tool_result is not None}
+        patched: list[Message] = []
+        for m in tail:
+            if m.role == "assistant" and m.tool_calls:
+                missing = [tc for tc in m.tool_calls if tc.id not in answered]
+                if missing:
+                    patched.append(m)
+                    for tc in missing:
+                        patched.append(
+                            Message(
+                                role="tool",
+                                tool_result=ToolResult(
+                                    tool_call_id=tc.id,
+                                    content=f"OK: handoff escrito en {handoff_path}",
+                                ),
+                            )
+                        )
+                    continue
+            patched.append(m)
+        tail = patched
+
+        dump_path = self._emergency_dump(dropped_range) if dropped_range else None
+        marker = handoff_reset_marker(handoff_path, handoff_text)
+        if self.sticky_block:
+            marker = replace(marker, content=marker.content + self.sticky_block)
+        new_history = [marker, *tail]
+        report = CompactionReport(
+            microcompacted=0,
+            summarized=keep_from,
+            tokens_before=tokens_before,
+            tokens_after=budget.breakdown(system, tools, new_history).total,
+            head_end=0,
+            tail_start=keep_from,
+            summary_text=marker.content,
+            dump_path=dump_path,
+            handoff_path=handoff_path,
+        )
+        return new_history, report
 
     async def compact(
         self,

@@ -73,6 +73,9 @@ from tlamati.cli import (
     resolve_checkpoint_turns,
     resolve_compaction_enabled,
     resolve_context_window,
+    resolve_handoff_dir,
+    resolve_handoff_ratio,
+    resolve_handoff_reset,
     resolve_reset_recent,
     resolve_summary_trigger,
 )
@@ -781,6 +784,13 @@ class TlamatiApp(App[None]):
                     reset_recent=resolve_reset_recent(cfg),
                     anchor_file=resolve_anchor_file(cfg),
                     anchor_only=resolve_anchor_only(cfg),
+                    handoff_reset=resolve_handoff_reset(cfg),
+                    # Red de seguridad DENTRO del modo handoff-reset: si el
+                    # estimate local cruza el duro (95%) antes de que el handoff
+                    # exista, el camino viejo (ancla/dump) corre IGUAL — jamás
+                    # morir budget_exceeded con el modo nuevo activo.
+                    handoff_at_ratio=resolve_handoff_ratio(cfg),
+                    handoff_dir=resolve_handoff_dir(cfg),
                 ),
                 summarizer,
                 # F1: mismos hechos cerrados que el headless — la compactación
@@ -1254,8 +1264,17 @@ class TlamatiApp(App[None]):
             self._flush_stream(force=True)  # vuelco final del turno (no dejar deltas pendientes)
             self._turn_md = None
             self._turn_text = []
+        elif kind == "handoff_notice":
+            self._note(
+                f"[handoff-reset] aviso: {data['tokens']} tokens ≥ umbral "
+                f"{data['threshold']} — el modelo escribe el handoff y la "
+                f"sesión se compacta a cero ({data['path']})",
+                cls="tool-error",
+            )
         elif kind == "compaction":
             extra = ""
+            if data.get("mode") == "handoff_reset":
+                extra = f" (HANDOFF-RESET → {data.get('handoff_path')})"
             if data.get("summary_failed"):
                 if data.get("dump_path"):
                     extra = f" (resumen FALLÓ → dump en {data['dump_path']})"

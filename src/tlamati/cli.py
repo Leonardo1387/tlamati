@@ -304,6 +304,34 @@ def resolve_anchor_only(cfg: dict[str, Any]) -> bool:
     return bool((cfg.get("compaction") or {}).get("anchor_only", False))
 
 
+def resolve_handoff_reset(cfg: dict[str, Any]) -> bool:
+    """MODO HANDOFF-RESET (fundador 14-dic): al cruzar el umbral, el MISMO
+    modelo de la sesión escribe el handoff y el loop compacta a CERO tras
+    verificar el archivo en disco. config compaction.handoff_reset
+    (default TRUE: es el flujo pedido por el fundador; false = camino viejo
+    ancla/resumidor)."""
+    return bool((cfg.get("compaction") or {}).get("handoff_reset", True))
+
+
+def resolve_handoff_ratio(cfg: dict[str, Any]) -> float:
+    """Fracción de la ventana que dispara el aviso de handoff — config
+    compaction.handoff_at_ratio (default 0.20, pedido literal del fundador:
+    'cuando la sesión llega al 20% del límite, se genera el aviso'). El
+    trigger usa max(input_tokens REAL del provider, estimate local)."""
+    try:
+        r = float((cfg.get("compaction") or {}).get("handoff_at_ratio", 0.20))
+    except (TypeError, ValueError):
+        return 0.20
+    return min(max(r, 0.01), 0.95)
+
+
+def resolve_handoff_dir(cfg: dict[str, Any]) -> str:
+    """Directorio de handoffs automáticos — config compaction.handoff_dir;
+    vacío = <cwd>/handoffs (convención del fundador)."""
+    raw = str((cfg.get("compaction") or {}).get("handoff_dir") or "").strip()
+    return raw or str(Path.cwd() / "handoffs")
+
+
 def resolve_summary_trigger(cfg: dict[str, Any]) -> int:
     """s23: disparador absoluto de resumen en tokens — config
     compaction.summary_at_tokens (default 120_000; 0 = solo por ratios)."""
@@ -699,6 +727,14 @@ def _printer(quiet: bool) -> Any:
             )
         elif kind == "budget":
             print(data["breakdown"], file=sys.stderr, flush=True)
+        elif kind == "handoff_notice":
+            print(
+                f"[handoff-reset] aviso: {data['tokens']} tokens ≥ umbral "
+                f"{data['threshold']} — el modelo escribe el handoff en "
+                f"{data['path']} y la sesión se compacta a cero",
+                file=sys.stderr,
+                flush=True,
+            )
         elif kind == "compaction":
             print(
                 f"[compaction] micro={data['microcompacted']} "
@@ -1201,6 +1237,13 @@ async def _run_headless(args: argparse.Namespace) -> int:
                 reset_recent=resolve_reset_recent(cfg),
                 anchor_file=resolve_anchor_file(cfg),
                 anchor_only=resolve_anchor_only(cfg),
+                handoff_reset=resolve_handoff_reset(cfg),
+                # Red de seguridad DENTRO del modo handoff-reset: si el
+                # estimate local cruza el duro (95%) antes de que el handoff
+                # exista, el camino viejo (ancla/dump) corre IGUAL — jamás
+                # morir budget_exceeded con el modo nuevo activo.
+                handoff_at_ratio=resolve_handoff_ratio(cfg),
+                handoff_dir=resolve_handoff_dir(cfg),
             ),
             summarizer,
             # F1: los hechos cerrados de STICKY.md viajan literales en cada
