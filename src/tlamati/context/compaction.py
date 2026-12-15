@@ -168,10 +168,12 @@ class CompactionConfig:
     # ESTADO-VIVO describía una fase vieja). handoff_reset=false = camino
     # viejo intacto (compatibilidad de tests).
     handoff_reset: bool = False
-    # Fracción de la ventana que dispara el aviso. 0.20 = pedido literal del
-    # fundador; el trigger REAL usa max(tokens del provider, estimate local)
-    # para cerrar la brecha tiktoken-vs-provider medida en s23.
-    handoff_at_ratio: float = 0.20
+    # Fracción de la ventana que dispara el aviso. 0.80 = confirmado por el
+    # fundador 14-dic noche: "se dispara cuando se usa el 80% de la ventana";
+    # el 0.20 anterior era una lectura ambigua del pedido original. El trigger
+    # REAL usa max(tokens del provider, estimate local) para cerrar la brecha
+    # tiktoken-vs-provider medida en s23.
+    handoff_at_ratio: float = 0.80
     # Cola mínima (frontera limpia) que sobrevive al reset: el turno de
     # escritura del handoff (assistant + tool results) para que el modelo
     # vea su propia confirmación. El contexto de trabajo vive en el archivo.

@@ -315,13 +315,14 @@ def resolve_handoff_reset(cfg: dict[str, Any]) -> bool:
 
 def resolve_handoff_ratio(cfg: dict[str, Any]) -> float:
     """Fracción de la ventana que dispara el aviso de handoff — config
-    compaction.handoff_at_ratio (default 0.20, pedido literal del fundador:
-    'cuando la sesión llega al 20% del límite, se genera el aviso'). El
-    trigger usa max(input_tokens REAL del provider, estimate local)."""
+    compaction.handoff_at_ratio (default 0.80, confirmado por el fundador
+    14-dic noche: 'se dispara cuando se usa el 80% de la ventana'; el 0.20
+    previo era lectura ambigua). El trigger usa max(input_tokens REAL del
+    provider, estimate local)."""
     try:
-        r = float((cfg.get("compaction") or {}).get("handoff_at_ratio", 0.20))
+        r = float((cfg.get("compaction") or {}).get("handoff_at_ratio", 0.80))
     except (TypeError, ValueError):
-        return 0.20
+        return 0.80
     return min(max(r, 0.01), 0.95)
 
 
