@@ -48,6 +48,7 @@ evals/_abortado_v3/MEMORY.md.contaminado.bak
 # Handoffs de sesión y docs internos de negocio — FUERA del repo
 # (decisión fundador sesión 23; viven en disco local)
 HANDOFF_*.md
+TLAMATI_COMPACT_DUMP_*.md
 research/07_POOL_DE_TALENTO.md
 
 # Salidas de dogfooding (video_build contiene narration.mp3 = voz del fundador)

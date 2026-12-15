@@ -81,7 +81,15 @@ Claude models today.
   SQLite (`tlamati audit`). Non-disableable by design.
 - **Context budget + cache-safe compaction.** Prompt caching is sacred: history
   edits happen behind the last cache breakpoint. Benchmarks show 92-95%
-  cache_read on real runs.
+  cache_read on real runs. Default mode is **handoff-reset**: at
+  `compaction.handoff_at_ratio` (0.80) of the context window — measured as
+  max(provider `input_tokens`, local estimate) — the loop asks the model to
+  write a handoff file (`handoffs/HANDOFF-AUTO-<ts>.md`); only once that file
+  exists on disk does the next turn boundary reset the history to the sacred
+  prefix + the handoff content verbatim (discarded range dumped to disk).
+  No file, no discard. The legacy summarizer path remains as a safety net at
+  hard budget exhaustion (95%); `compaction.handoff_reset: false` restores it
+  as the main path.
 - **Durable memory + sessions.** MEMORY.md/USER.md with hard caps, auto-dream
   consolidation at close (`--dream`), resumable sessions (`--continue`).
 - **Skills, hermes-compatible.** `tlamati --skills-dir ~/.hermes/skills` reads
@@ -170,8 +178,10 @@ for ASK permissions, e.g. `--approve-tool terminal` = the TUI's "always"
 button), `--no-memory`, `--no-audit`, `--continue`, `--resume ID`.
 
 When the turn wall is hit in the TUI, tlamati offers **"continúa"** (resume
-with history intact) or **"resumen"** (model-summarized compaction, cost
-counted) — never a dead stop.
+with history intact), **"resumen"** (model-summarized compaction, cost
+counted) or **"h" — handoff** (the model writes a session handoff file and
+stops; you decide whether to close and resume fresh or keep going) — never
+a dead stop.
 
 ## Troubleshooting
 

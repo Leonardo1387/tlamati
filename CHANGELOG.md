@@ -6,7 +6,44 @@ Los cambios que rompen la superficie estable (STABILITY.md) se etiquetan
 
 ## Unreleased
 
+### Agregado
+
+- **MODO HANDOFF-RESET (s24, 14-dic, default ON)** — el flujo de compactación
+  pedido por el fundador: (1) trigger `max(input_tokens REAL del provider,
+  estimate tiktoken local) >= compaction.handoff_at_ratio (default 0.80) ×
+  ventana`; (2) el loop inyecta un AVISO (user message en frontera de turno,
+  prefijo sagrado intacto) con la ruta exacta
+  `<handoff_dir>/HANDOFF-AUTO-<ts>.md` (default `<cwd>/handoffs`); (3) el MISMO
+  modelo escribe el handoff; (4) en la siguiente frontera, SOLO si el archivo
+  existe con texto, `Compactor.compact_to_handoff` deja prefijo + marker
+  `[SESIÓN COMPACTADA A CERO]` con el contenido LITERAL inline + el turno
+  escritor (frontera limpia); el rango descartado se vuelca a dump. Sin
+  archivo NO se descarta nada. El camino viejo (ancla/resumidor) queda como
+  red SOLO en `exceeded` duro (95%); `compaction.handoff_reset: false` lo
+  restaura como camino principal. Cierra las 2 causas raíz de "la
+  compactación se apaga sola": merge de config multi-archivo (`_deep_merge`,
+  un tlamati.yaml de proyecto ya no eclipsa el del home) y calibración
+  provider-vs-estimate. Tests: `tests/test_handoff_reset.py` (9).
+  Verificador: `python3 -I scripts/check_compaction_ancla.py --cwd <proyecto>`.
+
+- **Opción h (handoff) en el muro de turnos + skill builtin `handoff` (s28,
+  cherry-pick de b17e7ee)** — el muro ahora ofrece handoff MANUAL bajo
+  demanda (centinela `HANDOFF_REQUEST=-2`: inyecta la solicitud al final del
+  turno, evento `turn_limit_handoff`, re-bloque con margen de 12 turnos). El
+  agente nunca cierra la sesión: entrega la ruta del handoff y decide el
+  humano. Nueva raíz de skills builtin (`src/tlamati/skills/`, ALWAYS-LAST:
+  proyecto/usuario/extra/hermes ganan) con la skill genérica `handoff`
+  (reglas + plantilla de 7 secciones). Complementa el modo handoff-reset
+  (muro de TURNOS vs trigger de TOKENS). Tests:
+  `tests/test_handoff_wall_s28.py` (9).
+
 ### Cambiado
+
+- **Kill-switch de compactación (13-dic)** — `compaction.enabled` default
+  False en el resolver (el dataclass queda True por compat de tests) y
+  `compaction.checkpoint_turns` default 0 (handoffs forzados por bloque de
+  turnos APAGADOS; la entrada s27 de abajo describe el diseño original con
+  90, ya no el default vigente). Reactivable por config.
 
 - **Handoff en vida + cuasi-stall con evidencia (s27, auditoría dogfooding
   30-nov)** — medición: s26 compactó 291 mensajes (seq 128→400) en 821
@@ -14,7 +51,8 @@ Los cambios que rompen la superficie estable (STABILITY.md) se etiquetan
   viaja huérfano: `ModelSummarizer.summarize` lo antepone al transcript con
   contrato de 6 secciones (objetivo/estado/datos duros literales/hipótesis
   refutadas/reglas del usuario/siguiente acción, piso 300-500 palabras).
-  (b) `compaction.checkpoint_turns` (default 90, 0=off): el loop fuerza un
+  (b) `compaction.checkpoint_turns` (diseño original 90; default VIGENTE 0
+  por el kill-switch del 13-dic, 0=off): el loop fuerza un
   resumen-handoff cada bloque de N turnos AUNQUE el presupuesto siga en "ok"
   — una vez por bloque, compartido headless/TUI vía `resolve_checkpoint_turns`.
   (c) El detector cuasi-stall ahora guarda (firma_args, fingerprint_sha256 del
