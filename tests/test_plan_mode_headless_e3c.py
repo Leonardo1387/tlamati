@@ -63,6 +63,11 @@ def _fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _CapturingProvider.captured_tools = []
     monkeypatch.setattr("tlamati.cli.OpenAICompat", _CapturingProvider)
     monkeypatch.setenv("OPENROUTER_API_KEY", "dummy")
+    # Aislar del config real del home (auditoría 15-dic: traía un MCP muerto y
+    # el handshake colgaba 240s; patrón ya usado en test_mcp_status_block).
+    monkeypatch.setattr(
+        "tlamati.cli.CONFIG_PATHS", (tmp_path / "tlamati.yaml", tmp_path / "config.yaml")
+    )
     monkeypatch.chdir(tmp_path)
 
 

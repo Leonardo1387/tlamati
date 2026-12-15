@@ -106,6 +106,41 @@ class TestNormalizeWinInCommand:
         cmd = "curl https://example.com/c:/cosa"
         assert normalize_win_in_command(cmd) == cmd
 
+    # ---- fix auditoría 15-dic: intérpretes Windows y heredocs NO se tocan ----
+    def test_powershell_command_intact(self, fake_mnt: Path) -> None:
+        # autopsia tarea disco: el C:\ va a un proceso WINDOWS; traducirlo
+        # a /mnt/c hacía que Get-ChildItem listara el cwd UNC, no el drive.
+        cmd = 'powershell.exe -NoProfile -Command "Get-ChildItem C:\\ -Directory"'
+        assert normalize_win_in_command(cmd) == cmd
+
+    def test_pwsh_and_cmd_intact(self, fake_mnt: Path) -> None:
+        for exe in ("pwsh", "cmd.exe", "POWERSHELL.EXE"):
+            cmd = f"{exe} /c dir C:\\Users"
+            assert normalize_win_in_command(cmd) == cmd
+
+    def test_heredoc_body_intact(self, fake_mnt: Path) -> None:
+        # autopsia: Set-Location C:\ dentro del heredoc llegaba al .ps1 como
+        # Set-Location /mnt/c → PowerShell "path is not valid".
+        cmd = "cat > x.ps1 <<'EOF'\nSet-Location C:\\\nGet-ChildItem C:\\Users\nEOF"
+        assert normalize_win_in_command(cmd) == cmd
+
+    def test_heredoc_unquoted_and_dash_intact(self, fake_mnt: Path) -> None:
+        cmd = "cat <<-SCRIPT\nls C:\\Users\n\tSCRIPT"
+        assert normalize_win_in_command(cmd) == cmd
+
+    def test_path_outside_heredoc_still_translated(self, fake_mnt: Path) -> None:
+        # control positivo: el fix NO desactiva la feature fuera del heredoc.
+        cmd = "cat C:\\Users\\Admin <<'EOF'\nC:\\Users\nEOF"
+        out = normalize_win_in_command(cmd)
+        assert out.startswith(f"cat {fake_mnt}/c/Users/Admin <<'EOF'")
+        assert "C:\\Users\nEOF" in out  # cuerpo intacto
+
+    def test_word_containing_cmd_not_interpreter(self, fake_mnt: Path) -> None:
+        # "cmdline" no es el intérprete cmd → la traducción sigue viva.
+        cmd = "cat cmdline C:\\Users\\Admin"
+        out = normalize_win_in_command(cmd)
+        assert f"{fake_mnt}/c/Users/Admin" in out
+
 
 # ---------------------------------------------------------------- integración
 def _tool(tools: list[Any], name: str) -> Any:

@@ -76,15 +76,55 @@ _CMD_TOKEN_RE = re.compile(
 )
 
 
+# Intérpretes de Windows: si el comando los invoca, las rutas C:\ van dirigidas
+# a un proceso de WINDOWS y traducirlas a /mnt/c las ROMPE (autopsia 15-dic,
+# tarea disco: `powershell.exe -Command "Get-ChildItem C:\ ..."` recibía
+# /mnt/c y listaba el cwd UNC en vez del drive). El comando completo se deja
+# intacto: el proceso Windows resuelve sus propias rutas.
+_WIN_INTERPRETER_RE = re.compile(
+    r"(?:^|[\s'\"|;&(])(?:powershell|pwsh|cmd)(?:\.exe)?(?:\s|$)", re.IGNORECASE
+)
+
+# Heredoc POSIX: <<'EOF' / <<EOF / <<-EOF ... EOF. El cuerpo es DATO (típicamente
+# un script que se escribirá y ejecutará en otro lado), no rutas del shell WSL:
+# reescribirlo mutila el script (autopsia 15-dic: `Set-Location C:\` dentro de un
+# heredoc llegaba al .ps1 como `Set-Location /mnt/c`).
+_HEREDOC_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+
+
+def _heredoc_spans(cmd: str) -> list[tuple[int, int]]:
+    """Rangos [inicio,fin) de los cuerpos de heredoc (hasta el delimitador)."""
+    spans: list[tuple[int, int]] = []
+    for m in _HEREDOC_RE.finditer(cmd):
+        delim = m.group(1)
+        body_start = cmd.find("\n", m.end())
+        if body_start < 0:
+            continue
+        body_start += 1
+        end_re = re.compile(rf"^[ \t]*{re.escape(delim)}[ \t]*$", re.MULTILINE)
+        end_m = end_re.search(cmd, body_start)
+        spans.append((body_start, end_m.start() if end_m else len(cmd)))
+    return spans
+
+
 def normalize_win_in_command(cmd: str) -> str:
     """Traduce rutas Windows sueltas dentro de un comando shell (tool terminal).
 
     Best-effort y fail-soft: cada token que no se puede traducir (drive no
     montado) se deja INTACTO — el comando fallará por sí mismo con su propio
     error honesto. No lanza excepciones.
+
+    NO toca (fix auditoría 15-dic): (1) comandos que invocan powershell/pwsh/cmd
+    — las rutas van a un proceso Windows; (2) cuerpos de heredoc — son dato
+    literal, no rutas del shell WSL.
     """
+    if _WIN_INTERPRETER_RE.search(cmd):
+        return cmd
+    spans = _heredoc_spans(cmd)
 
     def _sub(m: re.Match[str]) -> str:
+        if any(a <= m.start() < b for a, b in spans):
+            return m.group("full")
         token = m.group("full")
         try:
             return normalize_win_path(token)
