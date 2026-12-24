@@ -61,9 +61,7 @@ testpaths = ["tests"]
 # AUDITORÍA 14-dic: el basetemp default vive DENTRO del repo (pytest-of-*/)
 # => los tests de "path fuera de todo repo" veían el .git del repo arriba y
 # fallaban solo al correr dentro del repo. El basetemp debe vivir FUERA de
-# todo repo; /tmp es RO en la jaula WSL => ~/tmp (convención del entorno).
-# pytest NO expande ~ en --basetemp: la ruta va absoluta (máquina del
-# fundador; quien clone en otra máquina la sobreescribe con -o addopts=).
-addopts = "--basetemp=/home/leoncio13_/tmp/tlamati-pytest"
+# todo repo. Fix portable (24-dic): tests/conftest.py lo fija a ~/tmp vía
+# pytest_configure (expande ~ en runtime); sin ruta de usuario hardcodeada.
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"

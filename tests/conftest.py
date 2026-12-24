@@ -19,3 +19,15 @@ import pytest
 @pytest.fixture(autouse=True)
 def _sandbox_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """basetemp portable FUERA de todo repo (auditoría 14-dic/24-dic).
+
+    pytest no expande ~ en --basetemp y una ruta absoluta hardcodeada rompe
+    la suite en cualquier otra máquina. ~/tmp es la convención del entorno
+    (el /tmp de algunas jaulas WSL es read-only); expanduser la hace portable.
+    Un --basetemp explícito en CLI/config tiene prioridad y se respeta.
+    """
+    if not config.option.basetemp:
+        config.option.basetemp = str(Path.home() / "tmp" / "tlamati-pytest")
