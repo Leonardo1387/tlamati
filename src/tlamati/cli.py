@@ -542,7 +542,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--domain",
         metavar="NAME",
-        help="C9: dominio activo (p.ej. archviz) — selección explícita que gana "
+        help="C9: dominio activo (p.ej. docs) — selección explícita que gana "
         "sobre routing.md; requiere --workspace; menú interactivo en TUI sin flags",
     )
     p.add_argument(
@@ -1012,7 +1012,7 @@ async def _run_headless(args: argparse.Namespace) -> int:
         tool_list.extend(make_session_search_tools(store.path))
 
     # C3: skills — catalog into prefix, bodies on demand via skill_view.
-    # 08-dic (auditoría ryders): además del catálogo voluntario, el
+    # 08-dic (auditoría dogfood): además del catálogo voluntario, el
     # SkillTriggerInjector inyecta destilados POR GATILLO al tocar el dominio
     # de una skill (fix de presencia, pedido del fundador). Advisory: se
     # adjunta al tool result, el prefijo cacheable no se toca.

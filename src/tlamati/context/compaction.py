@@ -45,7 +45,7 @@ exceeded (a monster tool result INSIDE the retained tail), the tool results
 in the tail are truncated to a char cap with a loud marker — the loop must
 never die with budget_exceeded because of one giant result.
 
-EMERGENCY DUMP (10-dic, incidente real: sesión Ryders perdió el hilo porque
+EMERGENCY DUMP (10-dic, incidente real: una sesión de dogfood perdió el hilo porque
 la cadena de resumen falló y el descarte no dejó copia): antes de descartar
 el rango medio SIN resumen, su contenido completo se vuelca a un archivo en
 disco (``dump_dir``; default el cwd del momento) y el marker le dice al
@@ -318,9 +318,9 @@ def microcompact(history: Sequence[Message], config: CompactionConfig) -> tuple[
         # mcp_<server>_<tool> entra al predicado sin whitelist. Los built-ins
         # siguen gobernados por compactable_tools (donor pitfall #4239: la
         # whitelist no se relaja, solo se extiende el criterio MCP). Evidencia
-        # del fallo: sesión 20261212-105039 murió con budget_exceeded porque
-        # resultados MCP de Unreal de 50k chars quedaron en la cola intocable
-        # (mcp_unreal_call_tool fuera de la whitelist → micro=0 eternamente).
+        # del fallo: una sesión murió con budget_exceeded porque resultados
+        # MCP de 50k chars quedaron en la cola intocable (tool mcp_* fuera de
+        # la whitelist → micro=0 eternamente).
         tool_name = names.get(tr.tool_call_id, "") if tr is not None else ""
         if (
             i < cutoff

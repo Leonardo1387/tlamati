@@ -1,6 +1,6 @@
-"""Demo ad-hoc (handoff 09-dic, definición de terminado #3) — SIN editor UE.
+"""Demo ad-hoc (handoff 09-dic, definición de terminado #3) — SIN app externa.
 
-Escenario: el "humano" pega un nombre de actor desde el motor y rechaza la
+Escenario: el "humano" pega un nombre de objeto desde la app y rechaza la
 solución anterior ("sigue mal"). Se verifica en el transcript:
 1. El scan del mensaje de usuario inyecta el advisory de RECHAZO HUMANO con
    la regla "NO crees una skill nueva" + source_session auditable.
@@ -61,7 +61,7 @@ class FakeProvider:
                     "skill_manage",
                     {
                         "action": "patch",
-                        "name": "fix-cuadro-ryders",
+                        "name": "fix-cuadro-demo",
                         "old_string": "MOVÍ el actor y quedó arreglado.",
                         "new_string": (
                             "RECETA DEL EXPERTO (corrección humana 09-dic): BORRAR el "
@@ -74,7 +74,7 @@ class FakeProvider:
             [
                 (
                     "text",
-                    "Listo: parcheé la skill ORIGINAL fix-cuadro-ryders con la receta del experto.",
+                    "Listo: parcheé la skill ORIGINAL fix-cuadro-demo con la receta del experto.",
                 )
             ],
         ]
@@ -111,12 +111,12 @@ class FakeJudge:
             {
                 "verdicts": [
                     {
-                        "name": "fix-cuadro-ryders",
+                        "name": "fix-cuadro-demo",
                         "verdict": "candidate",
                         "reason": "parcheada con receta de experto, falta validación en motor",
                     }
                 ],
-                "revert_unverified": ["fix-cuadro-ryders"],
+                "revert_unverified": ["fix-cuadro-demo"],
             }
         ), Usage(input_tokens=5, output_tokens=5)
 
@@ -134,12 +134,12 @@ async def main() -> None:
 
     # skill ORIGINAL (sesión anterior): afirma haber arreglado el cuadro — falso.
     # Nace unverified (regla Pieza A: destilada de auto-reporte, nunca validada).
-    d = uroot / "fix-cuadro-ryders"
+    d = uroot / "fix-cuadro-demo"
     d.mkdir(parents=True)
     before = (
         "---\n"
-        "name: fix-cuadro-ryders\n"
-        "description: Arreglo del cuadro arte abstracto sala ryders\n"
+        "name: fix-cuadro-demo\n"
+        "description: Arreglo del cuadro arte abstracto sala demo\n"
         "status: unverified\n"
         "triggers:\n"
         "  - cuadro\n"
@@ -148,7 +148,7 @@ async def main() -> None:
         "provenance:\n"
         "  source_session: 20261209-182609-32af2cb5\n"
         "---\n\n"
-        "# fix-cuadro-ryders\n\n"
+        "# fix-cuadro-demo\n\n"
         "MOVÍ el actor y quedó arreglado.\n"
     )
     (d / "SKILL.md").write_text(before, encoding="utf-8")
@@ -190,10 +190,13 @@ async def main() -> None:
 
     assert "RECETA DEL EXPERTO" in after, "la corrección del experto quedó en la ORIGINAL"
     assert "status: unverified" in after, "revert-status del juez aplicado"
-    assert lib.get("fix-cuadro-ryders") is not None
-    # NO se creó ninguna skill paralela
-    names = [s.name for s in lib.catalog()]
-    assert names == ["fix-cuadro-ryders"], f"paralelas inesperadas: {names}"
+    assert lib.get("fix-cuadro-demo") is not None
+    # NO se creó ninguna skill paralela (s28 añadió la raíz builtin del
+    # paquete — p.ej. `handoff` — que no cuenta como paralela del usuario).
+    from tlamati.memory.skills import builtin_skill_root
+
+    names = [s.name for s in lib.catalog() if not str(s.path).startswith(str(builtin_skill_root()))]
+    assert names == ["fix-cuadro-demo"], f"paralelas inesperadas: {names}"
 
     # evidencia de la demo (transcript + SKILL.md antes/después) en el tmp de la corrida
     out = tmp / "evidencia"

@@ -1,7 +1,7 @@
-"""v2 — MCPHTTPClient tests: MockTransport emulando el servidor Unreal, cero red.
+"""v2 — MCPHTTPClient tests: MockTransport emulando el servidor MCP de editor, cero red.
 
-El handler replica el comportamiento MEDIDO contra el Unreal vivo
-(HANDOFF_V2_MCP_HTTP.md §1): sid obligatorio tras initialize (400/-32600 sin
+El handler replica el comportamiento MEDIDO contra un servidor MCP real
+(contrato medido en vivo, 26-nov): sid obligatorio tras initialize (400/-32600 sin
 él), Accept dual, JSON puro o SSE, notifications sin cuerpo (202), DELETE de
 cierre. Cubre los 12 casos del dimensionamiento.
 """
@@ -18,7 +18,7 @@ from tlamati.mcp.client import MCPServerConfig, load_mcp_servers, parse_mcp_conf
 from tlamati.mcp.http_client import MCPHTTPClient
 from tlamati.tools.registry import Permission
 
-UE_TOOLS = [
+META_TOOLS = [
     {
         "name": "call_tool",
         "description": "llama una tool de un toolset",
@@ -41,8 +41,8 @@ UE_TOOLS = [
 ]
 
 
-class FakeUEServer:
-    """Servidor MCP HTTP fake con el contrato medido del Unreal 5.8.4."""
+class FakeMCPServer:
+    """Servidor MCP HTTP fake con el contrato medido del un editor con MCP oficial."""
 
     def __init__(
         self,
@@ -59,14 +59,14 @@ class FakeUEServer:
         self.sse = sse
         self.require_sid = require_sid
         self.fail_first_with_400 = fail_first_with_400  # renegocio de sid
-        # P0-b (dogfood ryders 29-nov, sesión 23bd4241): el servidor Unreal
+        # P0-b (dogfood 29-nov): el servidor MCP de editor
         # reiniciado responde 404 "Unknown session id …; client should
         # reinitialize" — firma distinta del 400/-32600 y antes NO disparaba
         # el renegocio.
         self.fail_first_with_404 = False
         self.dead = dead
         self.slow = slow
-        self.tools = UE_TOOLS if tools is None else tools
+        self.tools = META_TOOLS if tools is None else tools
         self.call_result = call_result or {
             "content": [{"type": "text", "text": "OK-RESPUESTA"}],
             "isError": False,
@@ -161,7 +161,7 @@ class FakeUEServer:
                         "result": {
                             "protocolVersion": "2025-06-18",
                             "capabilities": {},
-                            "serverInfo": {"name": "UnrealEditorMCP", "version": "5.8.4"},
+                            "serverInfo": {"name": "EditorMCP", "version": "1.0.0"},
                         },
                     }
                 )
@@ -187,8 +187,8 @@ class FakeUEServer:
             self.concurrent -= 1
 
 
-def _client(server: FakeUEServer, timeout: float = 10.0) -> MCPHTTPClient:
-    cfg = MCPServerConfig(name="unreal", url="http://127.0.0.1:8000/mcp", call_timeout_s=timeout)
+def _client(server: FakeMCPServer, timeout: float = 10.0) -> MCPHTTPClient:
+    cfg = MCPServerConfig(name="editor", url="http://127.0.0.1:8000/mcp", call_timeout_s=timeout)
     return MCPHTTPClient(cfg, transport=httpx.MockTransport(server.handler))
 
 
@@ -197,7 +197,7 @@ def _client(server: FakeUEServer, timeout: float = 10.0) -> MCPHTTPClient:
 
 class TestHandshake:
     async def test_full_handshake_captures_sid_and_tools(self) -> None:
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         assert [t["name"] for t in c.tools] == [
@@ -205,12 +205,12 @@ class TestHandshake:
             "describe_toolset",
             "list_toolsets",
         ]  # orden estable
-        assert c.server_info == "UnrealEditorMCP 5.8.4"
+        assert c.server_info == "EditorMCP 1.0.0"
         methods = [json.loads(r.content)["method"] for r in s.requests]
         assert methods == ["initialize", "notifications/initialized", "tools/list"]
 
     async def test_headers_accept_dual_and_origin(self) -> None:
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         h = s.requests[0].headers
@@ -219,7 +219,7 @@ class TestHandshake:
         assert "tlamati" in h["User-Agent"]
 
     async def test_sid_sent_after_initialize(self) -> None:
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         # initialize SIN sid; el resto CON sid
@@ -228,7 +228,7 @@ class TestHandshake:
             assert r.headers["Mcp-Session-Id"] == "sid-fake-123"
 
     async def test_sse_response_parsed_identically(self) -> None:
-        s = FakeUEServer(sse=True)
+        s = FakeMCPServer(sse=True)
         c = _client(s)
         await c.connect()
         assert len(c.tools) == 3  # SSE no cambia nada para el cliente
@@ -241,7 +241,7 @@ class TestHandshake:
 
 class TestSessionRenegotiation:
     async def test_expired_sid_renegotiated_once(self) -> None:
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         c._sid = "sid-viejo"  # simula: el servidor reinició, nuestro sid caducó
@@ -251,9 +251,9 @@ class TestSessionRenegotiation:
         assert c._sid == "sid-fake-123"
 
     async def test_404_unknown_session_renegotiated(self) -> None:
-        """P0-b: firma 404 'Unknown session id' (medida en el dogfood ryders,
-        sesión 23bd4241) → renegocio automático, igual que el 400/-32600."""
-        s = FakeUEServer()
+        """P0-b: firma 404 'Unknown session id' (medida en el dogfood,
+        servidor reinició) → renegocio automático, igual que el 400/-32600."""
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         c._sid = "sid-muerto"
@@ -273,14 +273,14 @@ class TestSessionRenegotiation:
         assert not MCPHTTPClient._is_session_error(MCPError("tools/call → HTTP 500"))
 
     async def test_renegotiation_failure_is_honest_error(self) -> None:
-        s = FakeUEServer(dead=False)
+        s = FakeMCPServer(dead=False)
         c = _client(s)
         await c.connect()
         # servidor muere justo para el renegocio
         s.dead = True
         c._sid = "sid-viejo"
         out = await c.call_tool("list_toolsets", {})
-        assert out.startswith("ERROR: servidor MCP 'unreal'")
+        assert out.startswith("ERROR: servidor MCP 'editor'")
 
 
 # ---- 4. content_to_text compartido ------------------------------------------
@@ -288,7 +288,7 @@ class TestSessionRenegotiation:
 
 class TestContentShared:
     async def test_iserror_becomes_error_string(self) -> None:
-        s = FakeUEServer(
+        s = FakeMCPServer(
             call_result={"content": [{"type": "text", "text": "tool falló"}], "isError": True}
         )
         c = _client(s)
@@ -297,7 +297,7 @@ class TestContentShared:
         assert out == "ERROR: tool falló"
 
     async def test_structured_content_serialized(self) -> None:
-        s = FakeUEServer(
+        s = FakeMCPServer(
             call_result={
                 "content": [{"type": "text", "text": "ok"}],
                 "structuredContent": {"actor_id": 42},
@@ -315,7 +315,7 @@ class TestContentShared:
 
 class TestNetworkFailures:
     async def test_dead_server_is_mcperror_not_exception(self) -> None:
-        s = FakeUEServer(dead=True)
+        s = FakeMCPServer(dead=True)
         c = _client(s)
         with pytest.raises(Exception) as ei:
             await c.connect()
@@ -338,7 +338,7 @@ class TestNetworkFailures:
 
 class TestClose:
     async def test_close_sends_delete_with_sid(self) -> None:
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         await c.close()
@@ -347,14 +347,14 @@ class TestClose:
         assert delete_req.headers["Mcp-Session-Id"] == "sid-fake-123"
 
     async def test_close_failure_never_raises(self) -> None:
-        s = FakeUEServer(delete_fails=True)
+        s = FakeMCPServer(delete_fails=True)
         c = _client(s)
         await c.connect()
         await c.close()  # no debe explotar
         assert c._sid is None
 
     async def test_close_without_connect_is_noop(self) -> None:
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.close()
         assert not s.deleted
@@ -367,7 +367,7 @@ class TestSerialCalls:
     async def test_concurrent_calls_serialize(self) -> None:
         import asyncio
 
-        s = FakeUEServer(slow=True)
+        s = FakeMCPServer(slow=True)
         c = _client(s)
         await c.connect()
         await asyncio.gather(*[c.call_tool("list_toolsets", {}) for _ in range(4)])
@@ -379,10 +379,10 @@ class TestSerialCalls:
 
 class TestConfigParse:
     def test_url_entry_parsed(self) -> None:
-        raw = {"servers": [{"name": "unreal", "url": "http://127.0.0.1:8000/mcp"}]}
+        raw = {"servers": [{"name": "editor", "url": "http://127.0.0.1:8000/mcp"}]}
         configs, errors = parse_mcp_config(raw)
         assert errors == []
-        assert configs == [MCPServerConfig(name="unreal", url="http://127.0.0.1:8000/mcp")]
+        assert configs == [MCPServerConfig(name="editor", url="http://127.0.0.1:8000/mcp")]
         assert configs[0].command == ()
 
     def test_command_and_url_together_rejected(self) -> None:
@@ -420,14 +420,14 @@ class TestToolWrapping:
     async def test_http_client_tools_wrapped_ask_untrusted(self) -> None:
         from tlamati.mcp.client import make_mcp_tools
 
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         tools = make_mcp_tools(c)  # duck-typing: misma interfaz que MCPClient
         assert [t.name for t in tools] == [
-            "mcp_unreal_call_tool",
-            "mcp_unreal_describe_toolset",
-            "mcp_unreal_list_toolsets",
+            "mcp_editor_call_tool",
+            "mcp_editor_describe_toolset",
+            "mcp_editor_list_toolsets",
         ]
         for t in tools:
             assert t.permission is Permission.ASK
@@ -436,23 +436,23 @@ class TestToolWrapping:
         assert out == "OK-RESPUESTA"
 
     async def test_call_tool_description_carries_literal_signatures(self) -> None:
-        """P0-d (auditoría ryders 08-dic): la regla s27 en prosa no bastó — se
+        """P0-d (auditoría dogfood 08-dic): la regla s27 en prosa no bastó — se
         re-pagaron trampas de firma (tool_name cualificado, actor sin wrapper
         {"refPath": ...}). La description ahora lleva ejemplos LITERALES
         medidos, porque los schemas viajan siempre (el prefijo se compacta)."""
         from tlamati.mcp.client import make_mcp_tools
 
-        s = FakeUEServer()
+        s = FakeMCPServer()
         c = _client(s)
         await c.connect()
         tools = {t.name: t for t in make_mcp_tools(c)}
-        d = tools["mcp_unreal_call_tool"].description
-        assert "editor_toolset.toolsets.scene.SceneTools" in d  # cualificado literal
-        assert "get_current_level" in d  # tool_name corto literal
-        assert '{"actor": {"refPath":' in d  # wrapper de objeto literal
-        d2 = tools["mcp_unreal_describe_toolset"].description
+        d = tools["mcp_editor_call_tool"].description
+        assert "app_toolset.toolsets.scene.SceneTools" in d  # cualificado literal
+        assert "get_state" in d  # tool_name corto literal
+        assert '{"item": {"refPath":' in d  # wrapper de objeto literal
+        d2 = tools["mcp_editor_describe_toolset"].description
         assert "CUALIFICADO" in d2
-        d3 = tools["mcp_unreal_list_toolsets"].description
+        d3 = tools["mcp_editor_list_toolsets"].description
         assert "PRIMERO" in d3
 
     def test_config_overrides_mcp_tools_to_auto(self) -> None:
@@ -461,14 +461,14 @@ class TestToolWrapping:
         es la puerta diseñada en NIVEL 1 de la escalera)."""
         from tlamati.policy.config import Policy, PolicyConfig
 
-        cfg = PolicyConfig.from_dict({"tools": {"mcp_unreal_call_tool": "auto"}})
+        cfg = PolicyConfig.from_dict({"tools": {"mcp_editor_call_tool": "auto"}})
         pol = Policy(cfg)
-        eff = pol.resolve("mcp_unreal_call_tool", {}, Permission.ASK)
+        eff = pol.resolve("mcp_editor_call_tool", {}, Permission.ASK)
         assert eff is Permission.AUTO
         # trifecta intacta: tras contenido untrusted, egress sigue escalando
         # (mcp_* no es egress tool por default, pero ASK declarado sin
         # override sigue ASK):
-        eff2 = Policy().resolve("mcp_unreal_call_tool", {}, Permission.ASK)
+        eff2 = Policy().resolve("mcp_editor_call_tool", {}, Permission.ASK)
         assert eff2 is Permission.ASK
 
 
@@ -478,8 +478,8 @@ class TestToolWrapping:
 class TestLoadFailSoft:
     async def test_dead_http_server_reported_run_continues(self) -> None:
         """Servidor HTTP muerto → error honesto en MCPReport, corrida sin él."""
-        dead = FakeUEServer(dead=True)
-        cfg = MCPServerConfig(name="unreal", url="http://127.0.0.1:8000/mcp")
+        dead = FakeMCPServer(dead=True)
+        cfg = MCPServerConfig(name="editor", url="http://127.0.0.1:8000/mcp")
 
         class Patched(MCPHTTPClient):
             def __init__(self, config: Any, **kw: Any) -> None:
@@ -498,10 +498,10 @@ class TestLoadFailSoft:
         assert report.clients == []
         assert report.tools == []
         assert len(report.errors) == 1
-        assert report.errors[0][0] == "unreal"
+        assert report.errors[0][0] == "editor"
 
     async def test_load_dispatches_url_to_http_client(self) -> None:
-        s = FakeUEServer()
+        s = FakeMCPServer()
         import tlamati.mcp.http_client as hc
 
         old = hc.MCPHTTPClient
@@ -513,7 +513,7 @@ class TestLoadFailSoft:
         hc.MCPHTTPClient = Patched  # type: ignore[misc]
         try:
             report = await load_mcp_servers(
-                [MCPServerConfig(name="unreal", url="http://127.0.0.1:8000/mcp")]
+                [MCPServerConfig(name="editor", url="http://127.0.0.1:8000/mcp")]
             )
         finally:
             hc.MCPHTTPClient = old  # type: ignore[misc]

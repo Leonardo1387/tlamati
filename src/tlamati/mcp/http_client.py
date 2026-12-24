@@ -1,20 +1,19 @@
 """v2 — MCPHTTPClient: transporte Streamable HTTP (la puerta ``url:`` de D3).
 
-Primer consumidor real: el MCP oficial de Unreal Engine (5.8.4,
-127.0.0.1:8000/mcp). Evidencia recogida con el editor VIVO (26-nov,
-HANDOFF_V2_MCP_HTTP.md §1):
+Contrato medido contra un servidor MCP Streamable HTTP real de app
+creativa (26-nov):
 
 - ``initialize`` → HTTP 200, ``protocolVersion: 2025-06-18``, devuelve header
   ``Mcp-Session-Id``; TODA llamada posterior sin ese header → 400 (JSON-RPC
   -32600). El cliente captura el sid y lo manda siempre.
 - ``Accept: application/json, text/event-stream`` obligatorio; la respuesta
   llega como JSON puro O como SSE (``data: …``) — se parsean ambas.
-- Llamadas EN SERIE (restricción medida del servidor Unreal): lock interno,
+- Llamadas EN SERIE (restricción medida del servidor real): lock interno,
   nunca dos POST simultáneos.
-- tools/list en Unreal devuelve 3 meta-tools (list_toolsets,
+- tools/list puede devolver 3 meta-tools (list_toolsets,
   describe_toolset, call_tool) — se envuelven TAL CUAL (la spec MCP es el
   contrato; aplanar toolsets sería speculative y reventaría el prefijo).
-- Header ``Origin``: opcional en 5.8.4 (probado con y sin → 200 ambos) pero
+- Header ``Origin``: opcional en el servidor medido (con y sin → 200 ambos) pero
   la spec lo recomienda; se envía derivado de la url. Barato y compatible.
 
 Misma interfaz pública que MCPClient (duck-typing, sin herencia: stdio tiene
@@ -39,7 +38,7 @@ import httpx
 from tlamati import __version__
 from tlamati.mcp.client import MCPError, MCPServerConfig, content_to_text
 
-PROTOCOL_VERSION_HTTP = "2025-06-18"  # el que negocia Unreal 5.8.4 (medido)
+PROTOCOL_VERSION_HTTP = "2025-06-18"  # el que negocian los servidores medidos
 CLOSE_TIMEOUT_S = 5.0
 
 
@@ -51,8 +50,8 @@ def _origin_of(url: str) -> str:
 
 
 def _parse_body(text: str) -> Any:
-    """JSON puro o SSE (``data: …`` por líneas). Patrón probado contra el
-    Unreal vivo (evidencia/mcp_ue.py del proyecto puente)."""
+    """JSON puro o SSE (``data: …`` por líneas). Patrón probado contra
+    servidores MCP reales."""
     stripped = text.lstrip()
     if stripped.startswith("data:") or "\ndata:" in text or "\r\ndata:" in text:
         parts = [line[5:].strip() for line in text.splitlines() if line.startswith("data:")]
@@ -223,12 +222,11 @@ class MCPHTTPClient:
 
     @staticmethod
     def _is_session_error(e: MCPError) -> bool:
-        """Sid ausente/caduco → renegociar. Dos firmas medidas contra Unreal
-        vivo: (1) 400 con -32600 (llamada sin Mcp-Session-Id, evidencia
-        HANDOFF_V2_MCP_HTTP §1); (2) 404 con "Unknown session id …" cuando el
-        servidor reinició y perdió la sesión (dogfood ryders 29-nov, sesión
-        23bd4241: el renegocio NO disparó porque solo se buscaba el 400, y el
-        agente cayó al wrapper por terminal — auditoría 08-dic P0-b)."""
+        """Sid ausente/caduco → renegociar. Dos firmas medidas en vivo:
+        (1) 400 con -32600 (llamada sin Mcp-Session-Id); (2) 404 con
+        "Unknown session id …" cuando el servidor reinició y perdió la
+        sesión (dogfood 29-nov: el renegocio NO disparó porque solo se
+        buscaba el 400 — auditoría 08-dic P0-b)."""
         s = str(e)
         return "HTTP 400" in s or "-32600" in s or "HTTP 404" in s or "Unknown session id" in s
 

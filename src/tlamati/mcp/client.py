@@ -30,8 +30,8 @@ Puerta ``url:`` (Streamable HTTP) — CONSTRUIDA en v2 (26-nov): la config acept
 ``url:`` además de ``command:`` (XOR, nunca ambos). El transporte HTTP vive en
 ``mcp/http_client.py`` (MCPHTTPClient, misma interfaz pública que MCPClient);
 ``load_mcp_servers`` elige por config. Primer consumidor real: el MCP oficial
-de Unreal (127.0.0.1:8000/mcp, protocolVersion 2025-06-18, Mcp-Session-Id
-obligatorio tras initialize — evidencia real en HANDOFF_V2_MCP_HTTP.md §1).
+(protocolVersion 2025-06-18, Mcp-Session-Id obligatorio tras initialize;
+contrato medido contra un servidor MCP de app creativa real).
 """
 
 from __future__ import annotations
@@ -115,9 +115,9 @@ def status_prompt_block(
 ) -> str:
     """Bloque de system prompt con el estado MCP REAL de la sesión.
 
-    Cliente #1 (03-dic): preguntó "¿tienes Blender por MCP?" y el modelo
-    respondió de memoria paramétrica — inventó "Multi-Client Protocol" y un
-    plugin inexistente. El harness sabe la verdad (tools mcp_* cargadas,
+    Cliente #1 (03-dic): preguntó por una app creativa vía MCP y el modelo
+    respondió de memoria paramétrica — inventó un protocolo y un plugin
+    inexistentes. El harness sabe la verdad (tools mcp_* cargadas,
     servidores fallidos); inyectarla mata la confabulación de raíz.
 
     BUG candidate 08-dic (auditoría dogfood, confirmado en código): las tools
@@ -396,39 +396,39 @@ def make_mcp_tools(client: MCPTransport) -> list[Tool]:
             schema = {"type": "object"}
         description = str(raw.get("description") or f"(servidor MCP {server} no dio descripción)")
         # s27 (auditoría 30-nov): los 9 errores MCP medidos en 9 sesiones fueron
-        # TODOS adivinar formato de toolset_name ("SceneTools" en vez del nombre
+        # TODOS adivinar formato de toolset_name (nombre corto en vez del
         # cualificado) o meter tool_name="describe_toolset" dentro de call_tool.
         # La regla vive en la description de las tools del servidor porque el
         # system prompt se compacta pero los schemas viajan SIEMPRE.
-        # P0-d (auditoría dogfood ryders 08-dic): la regla s27 en prosa NO
-        # bastó — se re-pagaron las mismas trampas (b06e6637 08-dic: omitió el
-        # wrapper {"actor": ...}; ad18ffe9: actor como string plano; 6 sesiones:
-        # tool_name cualificado → "Tool not found"). Donor: los ejemplos
-        # literales de firma funcionan mejor que las advertencias abstractas.
+        # P0-d (auditoría dogfood 08-dic): la regla s27 en prosa NO bastó —
+        # se re-pagaron las mismas trampas (objeto sin wrapper, objeto como
+        # string plano, tool_name cualificado → "Tool not found"). Donor: los
+        # ejemplos literales de firma funcionan mejor que las advertencias
+        # abstractas.
         if remote_name == "call_tool":
             description += (
-                "\n\nREGLA (firmas medidas contra Unreal 5.8 vivo):\n"
+                "\n\nREGLA (firmas medidas contra servidores MCP reales):\n"
                 "- toolset_name = nombre CUALIFICADO COMPLETO, copiado literal de "
                 "list_toolsets/describe_toolset (ej. "
-                '"editor_toolset.toolsets.scene.SceneTools", NUNCA "SceneTools").\n'
+                '"app_toolset.toolsets.scene.SceneTools", NUNCA "SceneTools").\n'
                 "- tool_name = nombre CORTO de la tool dentro del toolset (ej. "
-                '"get_current_level", "find_actors", "get_actor_transform"). NUNCA '
+                '"get_state", "find_items", "get_transform"). NUNCA '
                 "cualificado, NUNCA una meta-tool (describe_toolset/list_toolsets "
                 "son tools aparte).\n"
                 "- arguments = objeto JSON que respeta el schema de la tool; los "
                 "params de tipo objeto van envueltos: "
-                '{"actor": {"refPath": "/Game/Nivel.Level:PersistentLevel.Actor_1"}} '
+                '{"item": {"refPath": "/Nivel/Objeto_1"}} '
                 "(un refPath como string plano FALLA).\n"
                 "- Ejemplo completo válido: "
-                '{"toolset_name": "editor_toolset.toolsets.scene.SceneTools", '
-                '"tool_name": "get_current_level", "arguments": {}}'
+                '{"toolset_name": "app_toolset.toolsets.scene.SceneTools", '
+                '"tool_name": "get_state", "arguments": {}}'
             )
         elif remote_name == "describe_toolset":
             description += (
                 "\n\nREGLA: toolset_name = nombre CUALIFICADO COMPLETO tal como "
                 "lo devolvió list_toolsets (ej. "
-                '"editor_toolset.toolsets.actor.ActorTools"). Nunca lo acortes '
-                '("ActorTools" → Toolset not found).'
+                '"app_toolset.toolsets.items.ItemTools"). Nunca lo acortes '
+                '("ItemTools" → Toolset not found).'
             )
         elif remote_name == "list_toolsets":
             description += (

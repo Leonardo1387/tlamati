@@ -3,7 +3,7 @@
 Cliente mínimo del Model Context Protocol que envuelve cada tool remota como
 un Tool local ASK + produces_untrusted. Dos transportes (misma interfaz):
 stdio (``MCPClient``, D3) y Streamable HTTP (``MCPHTTPClient``, v2 — puerta
-``url:`` con Unreal como primer consumidor real).
+``url:`` para servidores remotos).
 """
 
 from tlamati.mcp.client import (

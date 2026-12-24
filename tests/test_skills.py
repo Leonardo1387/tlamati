@@ -205,11 +205,11 @@ class TestT6Ergonomia:
         assert lib.get("video-inexistente") is None
 
     def test_suggestions_close_matches(self, lib_root: Path) -> None:
-        _make_skill(lib_root, "unreal-engine-playbook", category="creative")
+        _make_skill(lib_root, "docs-toolchain-playbook", category="creative")
         _make_skill(lib_root, "pixel-art", category="creative")
         lib = SkillLibrary([lib_root])
-        sugg = lib.suggestions("unreal-engine-playbookk")  # typo de una letra
-        assert "unreal-engine-playbook" in sugg
+        sugg = lib.suggestions("docs-toolchain-playbookk")  # typo de una letra
+        assert "docs-toolchain-playbook" in sugg
         # nombre sin esperanza → lista vacía (nunca ruido irrelevante)
         assert lib.suggestions("zzz-qqq-xxx") == []
 
@@ -293,11 +293,11 @@ class TestResolveRelevant:
     """T1 (handoff 11-dic): auto-carga al arranque — el harness decide."""
 
     def test_matches_by_name_token(self, lib_root: Path) -> None:
-        _make_skill(lib_root, "blender-game-art", desc="Low-poly assets para juegos")
+        _make_skill(lib_root, "pixel-game-art", desc="Low-poly pixel assets")
         _make_skill(lib_root, "deploy", desc="Despliegue a producción")
         lib = SkillLibrary([lib_root])
-        hits = lib.resolve_relevant("necesito modelar en blender")
-        assert [s.name for s in hits] == ["blender-game-art"]
+        hits = lib.resolve_relevant("necesito pixel art")
+        assert [s.name for s in hits] == ["pixel-game-art"]
 
     def test_matches_by_description(self, lib_root: Path) -> None:
         _make_skill(lib_root, "prod-ops", desc="Despliegue a producción con docker")
@@ -306,15 +306,15 @@ class TestResolveRelevant:
         assert [s.name for s in hits] == ["prod-ops"]
 
     def test_top_limit_and_order(self, lib_root: Path) -> None:
-        _make_skill(lib_root, "unreal-a", desc="unreal engine nivel uno")
-        _make_skill(lib_root, "unreal-b", desc="unreal engine nivel dos")
-        _make_skill(lib_root, "unreal-c", desc="unreal engine nivel tres")
-        _make_skill(lib_root, "unreal-d", desc="unreal engine nivel cuatro")
+        _make_skill(lib_root, "render-a", desc="motor render nivel uno")
+        _make_skill(lib_root, "render-b", desc="motor render nivel dos")
+        _make_skill(lib_root, "render-c", desc="motor render nivel tres")
+        _make_skill(lib_root, "render-d", desc="motor render nivel cuatro")
         lib = SkillLibrary([lib_root])
-        hits = lib.resolve_relevant("unreal engine", limit=3)
+        hits = lib.resolve_relevant("motor render", limit=3)
         assert len(hits) == 3
         # límite respeta el orden determinístico (categoría, nombre)
-        assert [s.name for s in hits] == ["unreal-a", "unreal-b", "unreal-c"]
+        assert [s.name for s in hits] == ["render-a", "render-b", "render-c"]
 
     def test_empty_query_no_hits(self, lib_root: Path) -> None:
         _make_skill(lib_root, "deploy", desc="despliegue producción")
@@ -324,22 +324,22 @@ class TestResolveRelevant:
         assert lib.resolve_relevant("que para con una") == []
 
     def test_skip_excludes_workspace_skills(self, lib_root: Path) -> None:
-        _make_skill(lib_root, "unreal-a", desc="unreal engine")
-        _make_skill(lib_root, "unreal-b", desc="unreal engine")
+        _make_skill(lib_root, "render-a", desc="motor render")
+        _make_skill(lib_root, "render-b", desc="motor render")
         lib = SkillLibrary([lib_root])
-        hits = lib.resolve_relevant("unreal engine", skip=["unreal-a"])
-        assert [s.name for s in hits] == ["unreal-b"]
+        hits = lib.resolve_relevant("motor render", skip=["render-a"])
+        assert [s.name for s in hits] == ["render-b"]
 
     def test_excludes_disable_model_invocation(self, lib_root: Path) -> None:
         d = lib_root / "secreta"
         d.mkdir()
         (d / "SKILL.md").write_text(
-            "---\nname: secreta\ndescription: unreal engine privada\n"
+            "---\nname: secreta\ndescription: motor render privada\n"
             "disable-model-invocation: true\n---\n\n# Cuerpo\n",
             encoding="utf-8",
         )
         lib = SkillLibrary([lib_root])
-        assert lib.resolve_relevant("unreal engine") == []
+        assert lib.resolve_relevant("motor render") == []
 
 
 class TestDisableModelInvocation:
@@ -408,8 +408,7 @@ class TestSkillsWithoutTriggers:
         d = lib_root / "con-triggers"
         d.mkdir()
         (d / "SKILL.md").write_text(
-            "---\nname: con-triggers\ndescription: x\ntriggers: [unreal, blender]\n"
-            "---\n\n# Cuerpo\n",
+            "---\nname: con-triggers\ndescription: x\ntriggers: [render, pixel]\n---\n\n# Cuerpo\n",
             encoding="utf-8",
         )
         lib = SkillLibrary([lib_root])
@@ -443,16 +442,16 @@ class TestDominiosRoot:
             / "share"
             / "tlamati"
             / "dominios"
-            / "archviz"
-            / "recorrido-1p"
+            / "docs"
+            / "guias"
             / "tareas"
-            / "modelado-cascaron"
+            / "redaccion-guias"
         )
         skill_dir.mkdir(parents=True)
         (skill_dir / "SKILL.md").write_text(
-            "---\nname: modelado-cascaron\ndescription: Modelado de cascarón\n---\n\n# Cuerpo\n",
+            "---\nname: redaccion-guias\ndescription: Redacción de guías\n---\n\n# Cuerpo\n",
             encoding="utf-8",
         )
         monkeypatch.setattr(Path, "home", lambda: fake_home)
         lib = SkillLibrary([fake_home / ".local" / "share" / "tlamati" / "dominios"])
-        assert lib.get("modelado-cascaron") is not None
+        assert lib.get("redaccion-guias") is not None

@@ -48,18 +48,17 @@ and follow the deprecation rule documented there.
 ## v2.0.0 (2026-11-26)
 
 Creative-specialization release: the harness now talks to creative
-applications (Blender, Unreal Engine) INSIDE the loop, not around it.
+applications INSIDE the loop, not around it.
 
 ### Added
 
-- **MCP Streamable HTTP** (`mcp.servers[].url`) — the transport Epic's
-  official MCP was missing (HTTP/SSE-only). Automatic `Mcp-Session-Id`
-  handshake with renegotiation if the editor restarts, serialized calls
-  (measured restriction of Unreal's server), `Origin` header. Verified
-  against a live Unreal Engine 5.8.4: 53 toolsets navigable through 3
-  meta-tools (`list_toolsets`/`describe_toolset`/`call_tool`). Full
-  dogfooding: a level built from an imported DXF, scene cleanup and actor
-  spawning, all through the harness.
+- **MCP Streamable HTTP** (`mcp.servers[].url`) — the transport for
+  HTTP/SSE-only MCP servers. Automatic `Mcp-Session-Id` handshake with
+  renegotiation if the server restarts, serialized calls (measured
+  restriction of real servers), `Origin` header. Verified live against a
+  creative-app server exposing 53 toolsets through 3 meta-tools
+  (`list_toolsets`/`describe_toolset`/`call_tool`). Full dogfooding of
+  scene construction and editing, all through the harness.
 - **web_fetch** — URL reading (GET, text only, 200 KB cap cut at the source
   with an honest marker). ASK + `produces_untrusted` ALWAYS; runs outside
   the bwrap jail (the network gate is the permission).

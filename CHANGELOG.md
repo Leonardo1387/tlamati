@@ -117,13 +117,9 @@ Los cambios que rompen la superficie estable (STABILITY.md) se etiquetan
   detector exacto sigue operando independiente). Eventos nuevos:
   `quasi_stall_warning`, `quasi_stall_ask`, `quasi_stall_stop`.
 
-- **examples/skills/** — tres skills de apps creativas saneadas para
-  publicación (clon + sustitución de rutas/nombres de proyecto; los
-  originales locales quedan intactos): `unreal-engine-playbook` (UE 5.8
-  como herramienta: iluminación, cámaras, archviz, VR, PCG),
-  `blender-game-art-playbook` (pipeline de assets low-poly→game-ready) y
-  `creative-apps-mcp-bridges` (puentes MCP WSL⇄Windows medidos en
-  producción). Verificación: grep de patrones privados = 0 hits.
+- **examples/skills/** — skills de apps creativas publicadas en su momento;
+  RETIRADAS del repo público el 24-dic por decisión del fundador (el flujo
+  aún no produce entregables publicables). Los originales viven en local.
 
 ## v2.1.0 (2026-11-26)
 
@@ -148,18 +144,17 @@ Los cambios que rompen la superficie estable (STABILITY.md) se etiquetan
 ## v2.0.0 (2026-11-26)
 
 Release de especialización creativa: el arnés ya habla con aplicaciones
-creativas (Blender, Unreal Engine) DENTRO del loop, no alrededor.
+creativas DENTRO del loop, no alrededor.
 
 ### Agregado
 
-- **MCP Streamable HTTP** (`mcp.servers[].url`) — el transporte que faltaba
-  para el MCP oficial de Epic (HTTP/SSE-only). Carnet `Mcp-Session-Id`
-  automático con renegociación si el editor reinicia, llamadas en serie
-  (restricción medida del servidor de Unreal), header `Origin`. Verificado
-  contra Unreal Engine 5.8.4 vivo: 53 toolsets navegables con 3 meta-tools
-  (`list_toolsets`/`describe_toolset`/`call_tool`). Dogfooding completo:
-  nivel construido desde un DXF importado, limpieza de escenario y spawn
-  de actores, todo vía arnés.
+- **MCP Streamable HTTP** (`mcp.servers[].url`) — el transporte para
+  servidores MCP HTTP/SSE-only. Carnet `Mcp-Session-Id` automático con
+  renegociación si el servidor reinicia, llamadas en serie (restricción
+  medida en servidores reales), header `Origin`. Verificado en vivo contra
+  un servidor de app creativa con 53 toolsets navegables vía 3 meta-tools
+  (`list_toolsets`/`describe_toolset`/`call_tool`). Dogfooding completo de
+  construcción y edición de escena, todo vía arnés.
 - **web_fetch** — lectura de URLs (GET, solo texto, cap 200 KB cortado en
   la fuente con marcador honesto). ASK + `produces_untrusted` SIEMPRE;
   corre fuera de la jaula bwrap (la puerta de red es el permiso).

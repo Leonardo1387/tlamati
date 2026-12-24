@@ -50,15 +50,15 @@ class TestCreate:
             tools,
             "skill_manage",
             action="create",
-            name="blender-lighting",
-            description="Setup HDRI lighting in Blender via MCP",
+            name="studio-lighting",
+            description="Setup HDRI lighting via MCP",
             content="# Lighting\n\n1. set world node\n2. render check\n",
         )
         assert out.startswith("OK")
-        sk = lib.get("blender-lighting")
+        sk = lib.get("studio-lighting")
         assert sk is not None
         assert sk.path.is_file()
-        assert "blender-lighting" in lib.catalog_text()
+        assert "studio-lighting" in lib.catalog_text()
 
     async def test_create_with_category(self, wired) -> None:
         lib, tools = wired
@@ -67,13 +67,13 @@ class TestCreate:
             "skill_manage",
             action="create",
             name="umigrip",
-            category="unreal",
+            category="render",
             description="desc",
             content="body",
         )
         assert out.startswith("OK")
         sk = lib.get("umigrip")
-        assert sk is not None and sk.category == "unreal"
+        assert sk is not None and sk.category == "render"
 
     async def test_duplicate_create_refused(self, wired) -> None:
         lib, tools = wired

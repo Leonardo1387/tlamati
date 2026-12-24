@@ -2,7 +2,7 @@
 
 Problema (handoff 11-dic, Parte 3): el catálogo de skills es plano y el
 routing C6 (routing.md) solo matchea por texto de tarea. En proyectos con
-ramas claras (ArchViz → recorrido 1P / VR / video / renders) el humano
+ramas claras (p.ej. docs → guías / API / tutoriales) el humano
 quiere DECLARAR en qué rama trabaja y que el arnés cargue solo lo relevante.
 
 Diseño:

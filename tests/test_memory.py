@@ -221,7 +221,7 @@ class TestMemoryTools:
                 {
                     "action": "add",
                     "content": (
-                        "ryders s34 cerrada (11-dic): 6 luces LT_s34_* guardadas; "
+                        "proyecto demo s34 cerrada (11-dic): 6 luces LT_s34_* guardadas; "
                         "mar turquesa. VIGENTE: INDICE-HANDOFF -> HANDOFF-SESION-34.md."
                     ),
                 },

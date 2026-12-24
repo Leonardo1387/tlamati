@@ -475,7 +475,7 @@ def make_skill_authoring_tools(
                     "name": {"type": "string", "description": "id kebab/snake de la skill"},
                     "category": {
                         "type": "string",
-                        "description": "subdir opcional de agrupación (ej. blender)",
+                        "description": "subdir opcional de agrupación (ej. devops)",
                     },
                     "description": {"type": "string"},
                     "content": {"type": "string", "description": "cuerpo markdown (create/edit)"},

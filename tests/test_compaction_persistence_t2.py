@@ -197,7 +197,7 @@ class TestLoopPersistsCompaction:
             system="s",
             user_prompt="lee big.txt varias veces y termina",
             tools=Registry(make_tools(big_workdir)),
-            budget=Budget(2180),  # P5 (7-dic): +230 por spec de diff_lighting (era 1950 en P3)
+            budget=Budget(1600),  # 24-dic: -670 tok (tools de fotometría retiradas del prefijo)
             max_turns=20,
             compactor=Compactor(
                 CompactionConfig(retain_first=2, retain_recent=4, min_chars_to_clear=200),
@@ -258,7 +258,7 @@ class TestLoopPersistsCompaction:
             system="s",
             user_prompt="sigue leyendo",
             tools=Registry(make_tools(big_workdir)),
-            budget=Budget(2180),  # P5 (7-dic): +230 por spec de diff_lighting (era 1950 en P3)
+            budget=Budget(1600),  # 24-dic: -670 tok (tools de fotometría retiradas del prefijo)
             max_turns=20,
             compactor=Compactor(
                 CompactionConfig(retain_first=2, retain_recent=4, min_chars_to_clear=200),
@@ -290,7 +290,7 @@ class TestLoopPersistsCompaction:
             system="s",
             user_prompt="lee",
             tools=Registry(make_tools(big_workdir)),
-            budget=Budget(2180),  # P5 (7-dic): +230 por spec de diff_lighting (era 1950 en P3)
+            budget=Budget(1600),  # 24-dic: -670 tok (tools de fotometría retiradas del prefijo)
             max_turns=20,
             compactor=Compactor(
                 CompactionConfig(retain_first=2, retain_recent=4, min_chars_to_clear=200),

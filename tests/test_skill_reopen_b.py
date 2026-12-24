@@ -1,7 +1,7 @@
 """Pieza B (handoff 09-dic): la corrección humana RE-ABRE la skill culpable.
 
-Escenario real (ryders 09-dic): el humano pega el nombre exacto de un actor
-desde UE y dice "sigue mal". Hoy eso llega en el PROMPT (no en args de tool)
+Escenario real (dogfood 09-dic): el humano pega el nombre exacto de un objeto
+desde la app y dice "sigue mal". Hoy eso llega en el PROMPT (no en args de tool)
 → el injector no lo veía, y la sesión siguiente creaba una skill PARALELA
 mientras la skill falsa seguía viva. Fix: (1) scan de triggers sobre el
 mensaje del usuario, (2) rechazo humano + skill unverified → advisory FUERTE

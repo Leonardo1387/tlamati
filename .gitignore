@@ -26,7 +26,7 @@ sessions/
 
 # Study material (clones y evidencia REA: no se versionan)
 vendor/
-rea-out/*.json
+rea-out/
 
 # Scratch / caches locales (no se versionan)
 data-gym-cache/
@@ -37,7 +37,7 @@ pytest-of-*/
 evals/campaign_*/
 evals/*.log
 
-# Baselines con user_id OpenRouter dentro de errores 429 — NUNCA commitear
+# Baselines locales con identificadores de cuenta — NUNCA commitear
 evals/b5_check2.jsonl
 evals/b5_check3.jsonl
 
@@ -51,7 +51,7 @@ HANDOFF_*.md
 TLAMATI_COMPACT_DUMP_*.md
 research/07_POOL_DE_TALENTO.md
 
-# Salidas de dogfooding (video_build contiene narration.mp3 = voz del fundador)
+# Salidas de dogfooding locales (media y artefactos de sesión)
 video_build*/
 evals/_local_sanitized/
 
@@ -61,3 +61,11 @@ scripts/audit_patterns_local.txt
 
 # Clases de desarrollo (regla del fundador: NUNCA commitear CLASE_*/edu a tlamati)
 edu/
+
+# Flujo de apps creativas retirado del repo público (orden fundador 24-dic):
+# los originales viven en disco local, NO re-trackear.
+examples/fortnite-setup/
+examples/skills/blender-game-art-playbook/
+examples/skills/creative-apps-mcp-bridges/
+examples/skills/unreal-engine-playbook/
+examples/skills/multiplayer-bridge/

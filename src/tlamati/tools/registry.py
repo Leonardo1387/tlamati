@@ -144,7 +144,7 @@ class Registry:
         # agente toca un repo FUERA del cwd inicial. Advisory: adjunta un
         # recordatorio al tool result (mensaje nuevo), nunca muta el prefijo.
         self.late_instructions = late_instructions
-        # 08-dic (auditoría ryders): presencia de skills — destilado forzado
+        # 08-dic (auditoría dogfood): presencia de skills — destilado forzado
         # por gatillo cuando un tool toca el dominio de una skill. Mismo
         # mecanismo advisory que late_instructions (nunca muta el prefijo).
         self.skill_triggers = skill_triggers

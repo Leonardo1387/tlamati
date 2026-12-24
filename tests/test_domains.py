@@ -23,30 +23,30 @@ from tlamati.context.domains import (
 
 GLOBAL_YAML = """\
 domains:
-  archviz:
-    description: Visualización arquitectónica (UE5 + Blender)
+  docs:
+    description: Documentación técnica (guías + API)
     workspaces:
-      recorrido-1p:
-        description: Recorridos en primera persona
+      guias:
+        description: Guías paso a paso
         skills:
-          - ue-actor-repair-recipe
-          - blender-game-art-playbook
-        context_file: archviz/recorrido-1p/CONTEXTO.md
-      realidad-virtual:
-        description: Recorridos en VR
+          - doc-style-guide
+          - api-reference-playbook
+        context_file: docs/guias/CONTEXTO.md
+      api:
+        description: Referencia de API
         skills:
-          - unreal-engine-playbook
+          - docs-toolchain-playbook
 """
 
 PROJECT_YAML = """\
 domains:
-  archviz:
-    description: ArchViz del proyecto (pisa global)
+  docs:
+    description: Docs del proyecto (pisa global)
     workspaces:
-      renders:
-        description: Solo renders de este proyecto
+      tutoriales:
+        description: Solo tutoriales de este proyecto
         skills:
-          - blender-game-art-playbook
+          - api-reference-playbook
   otro-dominio:
     description: Dominio exclusivo del proyecto
     workspaces:
@@ -77,11 +77,11 @@ class TestLoadDomains:
         global_cfg.write_text(GLOBAL_YAML, encoding="utf-8")
         domains = load_domains(cwd)
         assert len(domains) == 1
-        assert domains[0].name == "archviz"
-        assert [w.name for w in domains[0].workspaces] == ["recorrido-1p", "realidad-virtual"]
+        assert domains[0].name == "docs"
+        assert [w.name for w in domains[0].workspaces] == ["guias", "api"]
         ws = domains[0].workspaces[0]
-        assert ws.skills == ("ue-actor-repair-recipe", "blender-game-art-playbook")
-        assert ws.context_file == "archviz/recorrido-1p/CONTEXTO.md"
+        assert ws.skills == ("doc-style-guide", "api-reference-playbook")
+        assert ws.context_file == "docs/guias/CONTEXTO.md"
 
     def test_project_overrides_same_name(self, global_cfg: Path, cwd: Path) -> None:
         global_cfg.write_text(GLOBAL_YAML, encoding="utf-8")
@@ -89,11 +89,11 @@ class TestLoadDomains:
         (cwd / DOMAINS_PROJECT).write_text(PROJECT_YAML, encoding="utf-8")
         domains = load_domains(cwd)
         by_name = {d.name: d for d in domains}
-        # proyecto PISA el dominio archviz completo (no merge fino)
-        assert [w.name for w in by_name["archviz"].workspaces] == ["renders"]
-        assert "ArchViz del proyecto" in by_name["archviz"].description
+        # proyecto PISA el dominio docs completo (no merge fino)
+        assert [w.name for w in by_name["docs"].workspaces] == ["tutoriales"]
+        assert "Docs del proyecto" in by_name["docs"].description
         # y añade su dominio exclusivo; orden: global primero
-        assert [d.name for d in domains] == ["archviz", "otro-dominio"]
+        assert [d.name for d in domains] == ["docs", "otro-dominio"]
 
     def test_no_files_empty(self, global_cfg: Path, cwd: Path) -> None:
         assert load_domains(cwd) == ()
@@ -121,31 +121,31 @@ class TestResolveExplicit:
     def _domains(self) -> tuple[Domain, ...]:
         return (
             Domain(
-                name="archviz",
-                description="ArchViz",
+                name="docs",
+                description="Documentación",
                 workspaces=(
-                    DomainWorkspace("recorrido-1p", "1P", ("sk-a", "sk-b"), "ctx.md"),
-                    DomainWorkspace("realidad-virtual", "VR", ("sk-c",)),
+                    DomainWorkspace("guias", "Guías", ("sk-a", "sk-b"), "ctx.md"),
+                    DomainWorkspace("api", "API", ("sk-c",)),
                 ),
             ),
         )
 
     def test_valid_combo(self) -> None:
-        sel = resolve_explicit(self._domains(), "archviz", "realidad-virtual")
+        sel = resolve_explicit(self._domains(), "docs", "api")
         assert sel is not None
-        assert sel.domain.name == "archviz"
-        assert sel.workspace.name == "realidad-virtual"
+        assert sel.domain.name == "docs"
+        assert sel.workspace.name == "api"
         assert len(sel.version) == 12
 
     def test_unknown_domain(self) -> None:
         assert resolve_explicit(self._domains(), "nope", "x") is None
 
     def test_unknown_workspace(self) -> None:
-        assert resolve_explicit(self._domains(), "archviz", "nope") is None
+        assert resolve_explicit(self._domains(), "docs", "nope") is None
 
     def test_version_stable(self) -> None:
-        a = resolve_explicit(self._domains(), "archviz", "recorrido-1p")
-        b = resolve_explicit(self._domains(), "archviz", "recorrido-1p")
+        a = resolve_explicit(self._domains(), "docs", "guias")
+        b = resolve_explicit(self._domains(), "docs", "guias")
         assert a is not None and b is not None and a.version == b.version
 
 
@@ -153,17 +153,17 @@ class TestInteractiveSelect:
     def _domains(self) -> tuple[Domain, ...]:
         return (
             Domain(
-                name="archviz",
-                description="ArchViz",
+                name="docs",
+                description="Documentación",
                 workspaces=(
-                    DomainWorkspace("recorrido-1p", "1P", ("sk-a",)),
-                    DomainWorkspace("vr", "VR", ("sk-b",)),
+                    DomainWorkspace("guias", "Guías", ("sk-a",)),
+                    DomainWorkspace("api", "API", ("sk-b",)),
                 ),
             ),
             Domain(
-                name="planos",
-                description="Planos CAD",
-                workspaces=(DomainWorkspace("2d", "2D", ()),),
+                name="datos",
+                description="Datos",
+                workspaces=(DomainWorkspace("tablas", "Tablas", ()),),
             ),
         )
 
@@ -171,8 +171,8 @@ class TestInteractiveSelect:
         answers = iter(["1", "2"])
         sel = interactive_select(self._domains(), input_fn=lambda _p: next(answers))
         assert sel is not None
-        assert sel.domain.name == "archviz"
-        assert sel.workspace.name == "vr"
+        assert sel.domain.name == "docs"
+        assert sel.workspace.name == "api"
 
     def test_zero_means_no_domain(self) -> None:
         sel = interactive_select(self._domains(), input_fn=lambda _p: "0")
@@ -205,22 +205,22 @@ class TestInteractiveSelect:
             input_fn=lambda _p: "0",
             print_fn=lines.append,
         )
-        assert any("archviz" in ln for ln in lines)
+        assert any("docs" in ln for ln in lines)
         assert any("Sin dominio" in ln for ln in lines)
 
 
 class TestRenderForPrompt:
     def test_block_contents(self) -> None:
-        dom = Domain("archviz", "ArchViz", (DomainWorkspace("vr", "VR", ("sk-a", "sk-b")),))
+        dom = Domain("docs", "Documentación", (DomainWorkspace("api", "API", ("sk-a", "sk-b")),))
         sel = DomainSelection(dom, dom.workspaces[0], "Contexto del workspace.", "abc123def456")
         block = render_for_prompt(sel)
         assert "DOMINIO ACTIVO" in block
-        assert "archviz" in block and "vr" in block
+        assert "docs" in block and "api" in block
         assert "sk-a, sk-b" in block
         assert "Contexto del workspace." in block
 
     def test_no_context_no_skills(self) -> None:
-        dom = Domain("planos", "", (DomainWorkspace("2d", "", ()),))
+        dom = Domain("datos", "", (DomainWorkspace("tablas", "", ()),))
         sel = DomainSelection(dom, dom.workspaces[0], "", "v")
         block = render_for_prompt(sel)
         assert "ninguna cableada" in block
@@ -236,18 +236,18 @@ class TestContextFileResolution:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         fake_home = tmp_path / "home"
-        ctx_dir = fake_home / ".local" / "share" / "tlamati" / "dominios" / "archviz" / "vr"
+        ctx_dir = fake_home / ".local" / "share" / "tlamati" / "dominios" / "docs" / "api"
         ctx_dir.mkdir(parents=True)
         (ctx_dir / "CONTEXTO.md").write_text("Guía del modo VR.", encoding="utf-8")
         monkeypatch.setattr(Path, "home", lambda: fake_home)
 
         from tlamati.context.domains import resolve_context_file
 
-        ws = DomainWorkspace("vr", "VR", (), "archviz/vr/CONTEXTO.md")
+        ws = DomainWorkspace("api", "API", (), "docs/api/CONTEXTO.md")
         assert resolve_context_file(ws) == "Guía del modo VR."
 
     def test_missing_context_file_empty(self) -> None:
         from tlamati.context.domains import resolve_context_file
 
-        ws = DomainWorkspace("vr", "VR", (), "no/existe/CONTEXTO.md")
+        ws = DomainWorkspace("api", "API", (), "no/existe/CONTEXTO.md")
         assert resolve_context_file(ws) == ""

@@ -1,6 +1,6 @@
 """SkillTrigger — inyección forzada por gatillo de destilados de skills (08-dic).
 
-Causa raíz (auditoría dogfood ryders 08-dic, pedido explícito del fundador):
+Causa raíz (auditoría dogfood 08-dic, pedido explícito del fundador):
 las skills SÍ se catalogan en el prefijo (C3: nombre+descripción), pero el
 CUERPO depende de que el modelo llame skill_view voluntariamente. Qwen no lo
 hace (26 skill_view en 57 sesiones; sesiones de 400 turnos con 0). Resultado

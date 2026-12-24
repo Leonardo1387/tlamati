@@ -1,7 +1,7 @@
 """status_prompt_block — estado MCP real en el system prompt.
 
-Cliente #1 (03-dic): preguntó por Blender vía MCP y el modelo confabuló
-("Multi-Client Protocol", plugin inexistente) porque el harness no le decía
+Cliente #1 (03-dic): preguntó por una app creativa vía MCP y el modelo confabuló
+(protocolo y plugin inexistentes) porque el harness no le decía
 qué servidores había cargado. El bloque inyecta la verdad de la sesión.
 """
 
@@ -24,16 +24,16 @@ class TestStatusPromptBlock:
         assert "No inventes" in bloque
 
     def test_servidor_conectado_lista_tools(self) -> None:
-        names = ["terminal", "mcp__blender__get_scene", "mcp__blender__run_code"]
+        names = ["terminal", "mcp__design__get_scene", "mcp__design__run_code"]
         bloque = status_prompt_block(names)
-        assert "'blender' CONECTADO: 2 tools" in bloque
+        assert "'design' CONECTADO: 2 tools" in bloque
 
     def test_varios_servidores_y_fallos(self) -> None:
-        names = ["mcp__blender__get_scene", "mcp__unreal__manage_actor"]
-        errors = [("unreal", "conexión rehusada 127.0.0.1:8000")]
+        names = ["mcp__design__get_scene", "mcp__editor__manage_actor"]
+        errors = [("editor", "conexión rehusada 127.0.0.1:8000")]
         bloque = status_prompt_block(names, errors)
-        assert "'blender' CONECTADO" in bloque
-        assert "'unreal' FALLÓ: conexión rehusada" in bloque
+        assert "'design' CONECTADO" in bloque
+        assert "'editor' FALLÓ: conexión rehusada" in bloque
 
     def test_tools_no_mcp_no_cuentan(self) -> None:
         bloque = status_prompt_block(["terminal", "mcp_parecido"])
@@ -44,15 +44,15 @@ class TestStatusPromptBlock:
         (underscore simple) pero el bloque buscaba mcp__ (doble) → con
         servidor vivo decía "NINGÚN servidor conectado". El fix usa los
         nombres de servidor (los callers tienen los clients)."""
-        names = ["terminal", "mcp_unreal_call_tool", "mcp_unreal_describe_toolset"]
-        bloque = status_prompt_block(names, None, server_names=["unreal"])
-        assert "'unreal' CONECTADO: 2 tools" in bloque
+        names = ["terminal", "mcp_editor_call_tool", "mcp_editor_describe_toolset"]
+        bloque = status_prompt_block(names, None, server_names=["editor"])
+        assert "'editor' CONECTADO: 2 tools" in bloque
         assert "NINGÚN" not in bloque
 
     def test_sin_server_names_el_viejo_naming_doble_sigue_funcionando(self) -> None:
         """Fallback de compatibilidad: parseo mcp__ sigue vivo."""
-        bloque = status_prompt_block(["mcp__blender__get_scene"])
-        assert "'blender' CONECTADO: 1 tools" in bloque
+        bloque = status_prompt_block(["mcp__design__get_scene"])
+        assert "'design' CONECTADO: 1 tools" in bloque
 
     def test_server_conectado_cero_tools_no_aparece(self) -> None:
         """Servidor que conectó pero expuso 0 tools: no mentir con CONECTADO."""

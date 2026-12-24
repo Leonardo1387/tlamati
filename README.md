@@ -114,9 +114,8 @@ Claude models today.
   over **stdio and Streamable HTTP** — remote tools are ASK + untrusted
   always. Three meta-tools per server (`list_toolsets` / `describe_toolset` /
   `call_tool`) keep hundreds of upstream tools out of the context window
-  until needed. Verified live against **Unreal Engine 5.8's official MCP
-  server** (HTTP, 53 toolsets) and **Blender** (stdio, ~4,200 operators):
-  one harness, any creative app that speaks MCP.
+  until needed. Verified live against real MCP servers over both
+  transports: one harness, any app that speaks MCP.
 - **`web_fetch`.** The model can read a URL (GET, text only, 200 KB cap at
   the source) — always ASK, always `produces_untrusted`, outside the jail
   (the network gate is the permission, not bwrap).
@@ -167,8 +166,8 @@ mcp:
   servers:                    # LISTA (no mapa); cada entrada: name + command O url
     - name: my_server
       command: ["npx", "-y", "@some/mcp-server"]   # stdio
-    - name: unreal
-      url: "http://127.0.0.1:8000/mcp"             # Streamable HTTP (Unreal 5.8 official MCP)
+    - name: my_remote
+      url: "http://127.0.0.1:8000/mcp"             # Streamable HTTP
 ```
 
 Key flags: `--max-turns N`, `--stall-repeats N`, `--plan-mode` (explore →
@@ -258,8 +257,6 @@ reporting section there.
   ([EN](PRD_TLAMATI.en.md))
 - `research/` — harness anatomy studies (8 vendor harnesses), token-saving
   mechanisms, benchmarks landscape
-- `edu/` — the "class of the day" series: each development session explained
-  as a textbook chapter for a non-technical learner (Spanish)
 - English translations (`*.en.md`) exist for CHANGELOG, SECURITY, STABILITY,
   NOTICE, EVALS, PRD, GUIA_IMPLEMENTACION, AUDITORIA_E4 and the eval/bench
   reports; the Spanish originals are authoritative
